@@ -1843,15 +1843,125 @@ local function UpdateRoleFilled(entry)
     label:Show()
 end
 
+-- Our window: a small button at the right of each row opens the listing's members next to the list
+local function UpdateExpandButton(entry)
+    local W = _G.BetterFiltersWin
+    local b = entry.BFExpand
+    local sp = LFGListFrame and LFGListFrame.SearchPanel
+    local id = entry.resultID
+    local want = W and W.active and sp and (sp.categoryID == DUNGEON_CATEGORY_ID or sp.categoryID == RAID_CATEGORY_ID)
+        and id and usable(id)
+    local ol = entry.BFOutline
+    if not want then
+        if b then b:Hide() end
+        if ol then ol:Hide() end
+        return
+    end
+    -- the listing whose members are showing gets a gold outline
+    if not ol then
+        ol = CreateFrame("Frame", nil, entry)
+        ol:SetAllPoints()
+        ol:SetFrameLevel(entry:GetFrameLevel() + 9)
+        local function Edge(p1, p2, w, h)
+            local t = ol:CreateTexture(nil, "OVERLAY")
+            t:SetColorTexture(1, 0.82, 0, 1)
+            t:SetPoint(p1, ol, p1, 0, 0)
+            t:SetPoint(p2, ol, p2, 0, 0)
+            if w then t:SetWidth(w) end
+            if h then t:SetHeight(h) end
+        end
+        Edge("TOPLEFT", "TOPRIGHT", nil, 2)
+        Edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
+        Edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
+        Edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+        entry.BFOutline = ol
+    end
+    ol:SetShown(W.listingID ~= nil and W.listingID == id)
+    if not b then
+        b = CreateFrame("Button", nil, entry)
+        b:SetWidth(17)
+        b:SetPoint("TOPRIGHT", entry, "TOPRIGHT", -2, -2)       -- the row's full height, inside its outline
+        b:SetPoint("BOTTOMRIGHT", entry, "BOTTOMRIGHT", -2, 2)
+        b:SetFrameLevel(entry:GetFrameLevel() + 10)
+        local edge = b:CreateTexture(nil, "BACKGROUND")
+        edge:SetAllPoints()
+        edge:SetColorTexture(unpack(THEME.border))
+        local bg = b:CreateTexture(nil, "BORDER")
+        bg:SetPoint("TOPLEFT", 1, -1)
+        bg:SetPoint("BOTTOMRIGHT", -1, 1)
+        bg:SetColorTexture(unpack(THEME.bg))
+        local hover = b:CreateTexture(nil, "HIGHLIGHT")
+        hover:SetAllPoints()
+        hover:SetColorTexture(1, 0.82, 0, 0.15)
+        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        b.text:SetPoint("CENTER", 0, 1)
+        b:SetScript("OnClick", function()
+            local rid = entry.resultID
+            local w = _G.BetterFiltersWin
+            if rid and usable(rid) and w and w.ToggleListing then w.ToggleListing(rid) end
+        end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Group members")
+            GameTooltip:AddLine("Show everyone in this listing, grouped like the Group Overview.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        entry.BFExpand = b
+    end
+    b.text:SetText((W.listingID and W.listingID == id) and "<" or ">")
+    b:Show()
+end
+
+-- what the game anchors to the row's right edge moves left to make room for the button
+local function ShiftRight(f, entry, dx, on, anyPoint)
+    if not f or not f.GetNumPoints then return end
+    local n = f:GetNumPoints()
+    if n == 0 then return end
+    local pts = {}
+    for i = 1, n do
+        local pt, rel, rp, x, y = f:GetPoint(i)
+        pts[i] = { pt, rel, rp, x or 0, y or 0 }
+    end
+    local p1 = pts[1]
+    if p1[2] ~= entry or not (anyPoint or p1[1]:find("RIGHT")) then return end
+    local shifted = f.BFShiftX ~= nil and math.abs(p1[4] - f.BFShiftX) < 0.01
+    if on == shifted then return end
+    local delta = on and -dx or dx
+    f:ClearAllPoints()
+    for _, p in ipairs(pts) do
+        local x = p[4]
+        if p[2] == entry and (anyPoint or p[1]:find("RIGHT")) then x = x + delta end
+        f:SetPoint(p[1], p[2], p[3], x, p[5])
+    end
+    f.BFShiftX = on and (p1[4] + delta) or nil
+end
+
+local function UpdateExpandShift(entry)
+    local on = entry.BFExpand and entry.BFExpand:IsShown() and true or false
+    for _, f in ipairs({ entry.DataDisplay, entry.CancelButton, entry.PendingLabel, entry.ExpirationTime,
+        entry.SGFSpecs, entry.SGFRaidComp }) do
+        pcall(ShiftRight, f, entry, 22, on)
+    end
+    -- the Tier / class count hangs from the row's left edge (centred under the role numbers)
+    pcall(ShiftRight, entry.SGFClassCount, entry, 22, on, true)
+end
+_G.BetterFiltersUpdateExpand = function(entry)
+    UpdateExpandButton(entry)
+    UpdateExpandShift(entry)
+end
+
 function InstallSpecHooks()
     if LFGListSearchEntry_Update then
         hooksecurefunc("LFGListSearchEntry_Update", function(entry)
+            pcall(UpdateExpandButton, entry)
             pcall(UpdateSpecIcons, entry)
             pcall(UpdateLeaderScore, entry)
             pcall(UpdateRaidComp, entry)
             pcall(UpdateRaidClassCount, entry)
             pcall(UpdateRoleIcon, entry)
             pcall(UpdateRoleFilled, entry)
+            pcall(UpdateExpandShift, entry)
         end)
     end
     -- remember the role each application was sent with (the game may not tell us later)
@@ -2976,6 +3086,7 @@ local function ListKey()
 
     KeyStep("open window", function()
         if PVEFrame and not PVEFrame:IsShown() then PVEFrame_ToggleFrame() end
+        if _G.BetterFiltersWin then BetterFiltersWin.holdUntil = 0 end
     end)
     KeyStep("premade tab", function()
         if GroupFinderFrameGroupButton3 then
@@ -3767,8 +3878,16 @@ local RAID_BUFFS = {
 }
 
 -- classes with a raid buff you care about that nobody in my group (me included) can provide
-function MissingBuffClasses()
+function MissingBuffClasses(members)
     local have = {}
+    if members then
+        for _, m in ipairs(members) do have[m.class] = true end
+        local missing = {}
+        for _, b in ipairs(RAID_BUFFS) do
+            if not have[b.class] and not db.raidBuffsIgnored[b.class] then missing[#missing + 1] = b.class end
+        end
+        return missing
+    end
     local function Add(unit)
         if not UnitExists(unit) then return end
         local _, file = UnitClass(unit)
@@ -4024,7 +4143,7 @@ local function BuildOverviewGroups(members, mode)
             end
             local sum, n, present = 0, 0, 0
             for _, m in ipairs(g.members) do
-                if not m.left then
+                if not m.left and not m.preview then       -- an applicant's preview line is not counted
                     present = present + 1
                     local v = m.ilvl
                     if mode == "parse" then v = m.pvalue end     -- the parse view averages parses
@@ -4050,6 +4169,23 @@ local DIFF_NAME = { [1] = "Normal", [2] = "Heroic", [3] = "Mythic" }
 local DIFF_COLOR = { [1] = "1eff00", [2] = "a335ee", [3] = "ff8000" }
 
 -- everything Raider.IO has on a player (its raidProfile, mythicKeystoneProfile...)
+-- The realm of someone from a listing is not given. Their own realm and the realms connected
+-- to it are the likely ones, so those are tried, and the one that works is remembered.
+PG.realmOf = {}
+function PG.Realms()
+    local list, seen = {}, {}
+    local function Add(r)
+        if type(r) == "string" and r ~= "" and not seen[r] then seen[r] = true; list[#list + 1] = r end
+    end
+    Add(GetNormalizedRealmName and GetNormalizedRealmName())
+    Add(GetRealmName and GetRealmName())
+    if GetAutoCompleteRealms then
+        local ok, extra = pcall(GetAutoCompleteRealms)
+        if ok and type(extra) == "table" then for _, r in ipairs(extra) do Add(r) end end
+    end
+    return list
+end
+
 function PG.ProfileFull(unit, fullName, realm)
     local rio = _G.RaiderIO
     if not (rio and rio.GetProfile) then return nil end
@@ -4057,8 +4193,22 @@ function PG.ProfileFull(unit, fullName, realm)
     if unit then
         ok, res = pcall(rio.GetProfile, unit)
     elseif fullName then
-        -- someone who has left: no unit any more, so by name
-        ok, res = pcall(rio.GetProfile, fullName, (realm and realm ~= "") and realm or GetRealmName())
+        -- someone who has left or is in a listing: no unit, so by name
+        if realm and realm ~= "" then
+            ok, res = pcall(rio.GetProfile, fullName, realm)
+        else
+            local cands = PG.Realms()
+            local known = PG.realmOf[fullName]
+            if known then table.insert(cands, 1, known) end
+            for _, r in ipairs(cands) do
+                local ok2, r2 = pcall(rio.GetProfile, fullName, r)
+                if ok2 and type(r2) == "table" and (r2.raidProfile or r2.mythicKeystoneProfile) then
+                    PG.realmOf[fullName] = r
+                    return r2
+                end
+            end
+            return nil
+        end
     else
         return nil
     end
@@ -4418,7 +4568,24 @@ function PG.ParsePrepare(members)
         local name = m.fullName or m.name
         local realm = (m.realm and m.realm ~= "") and m.realm or (GetNormalizedRealmName and GetNormalizedRealmName())
         local ok, profile = false, nil
-        if AT and name and realm then ok, profile = pcall(AT.GetProfile, name, realm) end
+        if AT and name and realm then
+            if m.realm and m.realm ~= "" then
+                ok, profile = pcall(AT.GetProfile, name, realm)
+            else
+                -- no realm given (a listing): the likely realms, the one that works is remembered
+                local cands = PG.Realms()
+                local known = PG.realmOf["A" .. name]
+                if known then table.insert(cands, 1, known) end
+                for _, r in ipairs(cands) do
+                    local ok2, p2 = pcall(AT.GetProfile, name, r)
+                    if ok2 and type(p2) == "table" and BestSection(p2) then
+                        ok, profile = true, p2
+                        PG.realmOf["A" .. name] = r
+                        break
+                    end
+                end
+            end
+        end
         local sec = (ok and type(profile) == "table") and BestSection(profile) or nil
         if sec then
             local entry = sec.anySpecRankings
@@ -4485,6 +4652,18 @@ local OVERVIEW_MODES = {
 
 -- which tabs show: Progress in a raid, M+ in a party or alone, Parses when Archon Tooltip is there
 function PG.ModeOk(key)
+    if PG.listing then          -- a listing's members: the raid tab for raids, the key tab for dungeons
+        if key == "prog" then return PG.listing.raid and true or false end
+        if key == "mplus" then return not PG.listing.raid end
+        if key == "parse" then return PG.ParseAvailable() and true or false end
+        return true
+    end
+    if PG.dock then            -- your own group next to your listing: the tab that fits what you list
+        if key == "prog" then return PG.dock.raid and true or false end
+        if key == "mplus" then return not PG.dock.raid end
+        if key == "parse" then return PG.ParseAvailable() and true or false end
+        return true
+    end
     if key == "prog" then return IsInRaid() end
     if key == "mplus" then return not IsInRaid() end            -- in a party or alone
     if key == "parse" then return PG.ParseAvailable() and true or false end
@@ -4502,7 +4681,7 @@ function PG.LayoutModes()
     local w = (OVERVIEW_W - gap * (#shown - 1)) / #shown
     for i, b in ipairs(shown) do
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", overview, "TOPLEFT", 12 + (i - 1) * (w + gap), -42)
+        b:SetPoint("TOPLEFT", overview, "TOPLEFT", 12 + (i - 1) * (w + gap), -(42 - (PG.dock and 32 or 0)))
         b:SetWidth(w)
         b.text:SetWidth(w - 8)
         b:Show()
@@ -4530,6 +4709,209 @@ function PG.MapList()
 end
 
 -- best key of a member in each dungeon: m.mruns[mapID] = { level, timed }, m.mscore = season score
+-- Guessing the realm of a listing member (Europe only): every realm is tried, the class is
+-- checked where Archon has the player, and a guess is only made when exactly one realm fits
+PG.EURealms = {}
+for r in ("Aegwynn|Aggra (Português)|Aggramar|Ahn'Qiraj|Al'Akir|Alexstrasza|Alleria|Alonsus|Aman'Thul|Ambossar|Anachronos|Anetheron|Antonidas|Anub'arak|Arak-arahm|Arathi|Arathor|Archimonde|Area 52|Argent Dawn|Arthas|Arygos|Aszune|Auchindoun|Azjol-Nerub|Azshara|Azuremyst|Baelgun|Balnazzar|Blackhand|Blackmoore|Blackrock|Blade's Edge|Bladefist|Bloodfeather|Bloodhoof|Bloodscalp|Blutkessel|Boulderfist|Bronze Dragonflight|Bronzebeard|Burning Blade|Burning Legion|Burning Steppes|C'Thun|Chamber of Aspects|Chants éternels|Cho'gall|Chromaggus|Colinas Pardas|Confrérie du Thorium|Conseil des Ombres|Crushridge|Culte de la Rive noire|Daggerspine|Dalaran|Dalvengyr|Darkmoon Faire|Darksorrow|Darkspear|Das Konsortium|Das Syndikat|Deathguard|Deathweaver|Deathwing|Defias Brotherhood|Dentarg|Der Abyssische Rat|Der Mithrilorden|Der Rat von Dalaran|Destromath|Dethecus|Die Aldor|Die Arguswacht|Die ewige Wacht|Die Nachtwache|Die Silberne Hand|Die Todeskrallen|Doomhammer|Draenor|Dragonblight|Dragonmaw|Drek'Thar|Dun Modr|Dun Morogh|Dunemaul|Durotan|Earthen Ring|Echsenkessel|Eitrigg|Eldre'Thalas|Elune|Emerald Dream|Emeriss|Eonar|Eredar|Executus|Exodar|Frostmane|Frostmourne|Frostwhisper|Frostwolf|Garona|Garrosh|Genjuros|Ghostlands|Gilneas|Gorgonnash|Grim Batol|Gul'dan|Hakkar|Haomarush|Hellfire|Hellscream|Hyjal|Illidan|Jaedenar|Kael'thas|Karazhan|Kargath|Kazzak|Kel'Thuzad|Khaz Modan|Khaz'goroth|Kil'jaeden|Kilrogg|Kirin Tor|Kor'gall|Krag'jin|Krasus|Kul Tiras|La Croisade écarlate|Laughing Skull|Les Clairvoyants|Les Sentinelles|Lightbringer|Lightning's Blade|Lordaeron|Los Errantes|Lothar|Madmortem|Magtheridon|Mal'Ganis|Malfurion|Malorne|Malygos|Mannoroth|Marécage de Zangar|Mazrigos|Medivh|Minahonda|Moonglade|Nagrand|Nathrezim|Naxxramas|Nefarian|Nemesis|Neptulon|Ner'zhul|Nera'thor|Nethersturm|Nordrassil|Norgannon|Nozdormu|Onyxia|Outland|Perenolde|Pozzo dell'Eternità|Proudmoore|Quel'Thalas|Ragnaros|Rajaxx|Rashgarroth|Ravencrest|Ravenholdt|Rexxar|Runetotem|Sanguino|Sargeras|Saurfang|Scarshield Legion|Sen'jin|Shadowmoon|Shadowsong|Shattered Halls|Shattered Hand|Shattrath|Shen'dralar|Silvermoon|Sinstralis|Skullcrusher|Spinebreaker|Sporeggar|Steamwheedle Cartel|Stormrage|Stormreaver|Stormscale|Sunstrider|Suramar|Sylvanas|Taerar|Talnivarr|Tarren Mill|Teldrassil|Temple noir|Terenas|Terokkar|Terrordar|The Maelstrom|The Sha'tar|The Venture Co|Theradras|Thrall|Throk'Feroth|Thunderhorn|Tichondrius|Tirion|Todeswache|Trollbane|Turalyon|Twilight's Hammer|Twisting Nether|Tyrande|Uldaman|Ulduar|Uldum|Un'Goro|Varimathras|Vashj|Vek'lor|Vek'nilash|Vol'jin|Warsong|Wildhammer|Wrathbringer|Xavius|Ysera|Ysondre|Zenedar|Zirkel des Cenarius|Zul'jin|Zuluhed|Азурегос|Борейская тундра|Вечная Песня|Галакронд|Голдринн|Гордунни|Гром|Дракономор|Король-лич|Пиратская бухта|Подземье|Разувий|Ревущий фьорд|Свежеватель Душ|Седогрив|Страж смерти|Термоштепсель|Ткач Смерти|Черный Шрам|Ясеневый лес"):gmatch("[^|]+") do PG.EURealms[#PG.EURealms + 1] = r end
+PG.resolved = {}        -- ["Name|CLASS"] = { realm, guessed } or false
+
+-- hit: some data exists for that name on that realm; cls: true / false when Archon tells the class
+local function ProbeRealm(name, class, r)
+    local hit, cls = false, nil
+    local rio, AT = _G.RaiderIO, _G.ArchonTooltip
+    if rio and rio.GetProfile then
+        local ok, res = pcall(rio.GetProfile, name, r)
+        if ok and type(res) == "table" and (res.raidProfile or res.mythicKeystoneProfile) then hit = true end
+    end
+    if AT and AT.GetProfile then
+        local ok, prof = pcall(AT.GetProfile, name, r)
+        if ok and type(prof) == "table" then
+            local sec = BestSection(prof)
+            if sec then
+                hit = true
+                local want = PARSE_CLASSKEY[class] or (class:sub(1, 1) .. class:sub(2):lower())
+                local seen
+                if type(sec.perSpecRankings) == "table" then
+                    for _, e in pairs(sec.perSpecRankings) do
+                        if type(e) == "table" and type(e.spec) == "string" then
+                            local c = e.spec:match("^(.-)%-")
+                            if c then
+                                seen = true
+                                if c == want then cls = true end
+                            end
+                        end
+                    end
+                    if seen and not cls then cls = false end
+                end
+            end
+        end
+    end
+    return hit, cls
+end
+
+function PG.GuessRealm(name, class)
+    if not (GetCurrentRegion and GetCurrentRegion() == 3) then return false end
+    local cands, strong = {}, {}
+    for _, display in ipairs(PG.EURealms) do
+        local forms = { display }
+        local norm = display:gsub("[%s%-']", "")
+        if norm ~= display then forms[2] = norm end
+        for _, r in ipairs(forms) do
+            local hit, cls = ProbeRealm(name, class, r)
+            if hit and cls ~= false then
+                cands[display] = r
+                if cls then strong[display] = r end
+                break
+            end
+        end
+    end
+    local function Only(t)
+        local k, v = next(t)
+        if k and not next(t, k) then return v end
+    end
+    local r = Only(cands) or Only(strong)
+    if r then return { realm = r, guessed = true } end
+    return false
+end
+
+-- gives each listing member without a realm one: a connected realm, else a guess (a couple of
+-- names per pass, so the game never stalls; the rest follow a moment later)
+function PG.ResolveRealms(members)
+    local budget, pending = 2, false
+    for _, m in ipairs(members) do
+        if not m.realm and m.fullName and m.class then
+            local key = m.fullName .. "|" .. m.class
+            local res = PG.resolved[key]
+            if res == nil then
+                for _, r in ipairs(PG.Realms()) do
+                    local hit, cls = ProbeRealm(m.fullName, m.class, r)
+                    if hit and cls ~= false then res = { realm = r, guessed = false } break end
+                end
+            end
+            if res == nil then
+                if budget > 0 then
+                    budget = budget - 1
+                    res = PG.GuessRealm(m.fullName, m.class)
+                else
+                    pending = true
+                end
+            end
+            if res ~= nil then PG.resolved[key] = res end
+            if res then m.realm, m.guessed = res.realm, res.guessed or nil end
+        end
+    end
+    if pending then
+        C_Timer.After(0.15, function()
+            if PG.listing and PG.refresh then PG.refresh() end
+        end)
+    end
+end
+
+-- Links to a player's profile (Raider.IO for Progress and M+, Warcraft Logs for Parses)
+local LINK_REGIONS = { "us", "kr", "eu", "tw", "cn" }
+local ACCENTS = { ["é"] = "e", ["è"] = "e", ["ê"] = "e", ["ë"] = "e", ["à"] = "a", ["â"] = "a", ["ä"] = "a",
+    ["á"] = "a", ["î"] = "i", ["ï"] = "i", ["í"] = "i", ["ô"] = "o", ["ö"] = "o", ["ó"] = "o", ["ù"] = "u",
+    ["û"] = "u", ["ü"] = "u", ["ú"] = "u", ["ç"] = "c", ["ñ"] = "n", ["ß"] = "ss" }
+
+local function UrlEncode(text)
+    return (text:gsub("[^%w]", function(c) return ("%%%02X"):format(c:byte()) end))
+end
+
+-- "ArgentDawn" -> "Argent Dawn" (the Europe list knows the proper spellings)
+function PG.RealmDisplay(r)
+    if not r or r == "" then return nil end
+    if r:find("[%s%-']") then return r end
+    if not PG.realmMap then
+        PG.realmMap = {}
+        for _, d in ipairs(PG.EURealms) do PG.realmMap[(d:gsub("[%s%-']", ""))] = d end
+    end
+    local own = GetRealmName and GetRealmName()
+    if own and (own:gsub("[%s%-']", "")) == r then return own end
+    return PG.realmMap[r] or r
+end
+
+function PG.RealmSlug(display)
+    if not display then return nil end
+    local slug = display:lower():gsub("'", ""):gsub("%s+", "-")
+    slug = slug:gsub("[\195][\128-\191]", function(c) return ACCENTS[c] end)
+    if slug:find("[\128-\255]") then return nil end       -- not plain letters: a search link instead
+    return slug
+end
+
+-- { url, label } for a member, or nil
+function PG.LinkFor(m, mode)
+    local name = m.fullName or m.name
+    if not name then return nil end
+    local region = LINK_REGIONS[(GetCurrentRegion and GetCurrentRegion()) or 3] or "eu"
+    local wcl = (mode == "parse")
+    local realm = m.realm
+    -- someone in your own group, no realm given: your realm
+    if (not realm or realm == "") and (m.unit or m.left) then realm = GetRealmName() end
+    local slug = (not m.guessed and realm and realm ~= "") and PG.RealmSlug(PG.RealmDisplay(realm)) or nil
+    local site = wcl and "Warcraft Logs" or "Raider.IO"
+    if slug then
+        local url = wcl and ("https://www.warcraftlogs.com/character/%s/%s/%s"):format(region, slug, UrlEncode(name))
+            or ("https://raider.io/characters/%s/%s/%s"):format(region, slug, UrlEncode(name))
+        return { url = url, label = site .. " profile of " .. name }
+    end
+    local url = wcl and ("https://www.warcraftlogs.com/search?term=" .. UrlEncode(name))
+        or ("https://raiderio.com/search?type=character&name[0][contains]=" .. UrlEncode(name) .. "&sort[name]=desc")
+    return { url = url, label = site .. " search for " .. name, search = true }
+end
+
+-- addons cannot copy text for you: the link is shown selected, Ctrl+C copies it
+function PG.ShowLink(url, label)
+    local f = PG.linkBox
+    if not f then
+        f = CreateFrame("Frame", "BetterFiltersLinkBox", UIParent)
+        f:SetSize(480, 80)
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 140)
+        f:SetFrameStrata("FULLSCREEN_DIALOG")
+        f:EnableMouse(true)
+        local edge = f:CreateTexture(nil, "BACKGROUND", nil, -2)
+        edge:SetPoint("TOPLEFT", -1, 1)
+        edge:SetPoint("BOTTOMRIGHT", 1, -1)
+        edge:SetColorTexture(unpack(THEME.border))
+        local bg = f:CreateTexture(nil, "BACKGROUND", nil, -1)
+        bg:SetAllPoints()
+        bg:SetColorTexture(unpack(THEME.bg))
+        f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        f.title:SetPoint("TOP", 0, -10)
+        local hint = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        hint:SetPoint("BOTTOM", 0, 9)
+        hint:SetText("|cff999999Ctrl+C to copy, then Escape|r")
+        local eb = CreateFrame("EditBox", nil, f)
+        eb:SetSize(450, 22)
+        eb:SetPoint("TOP", 0, -32)
+        eb:SetAutoFocus(false)
+        eb:SetFontObject("ChatFontNormal")
+        eb:SetTextInsets(6, 6, 0, 0)
+        local ebEdge = eb:CreateTexture(nil, "BACKGROUND", nil, -2)
+        ebEdge:SetPoint("TOPLEFT", -1, 1)
+        ebEdge:SetPoint("BOTTOMRIGHT", 1, -1)
+        ebEdge:SetColorTexture(unpack(THEME.border))
+        local ebBg = eb:CreateTexture(nil, "BACKGROUND", nil, -1)
+        ebBg:SetAllPoints()
+        ebBg:SetColorTexture(unpack(THEME.field))
+        eb:SetScript("OnEscapePressed", function() f:Hide() end)
+        eb:SetScript("OnKeyUp", function(_, key)
+            if key == "C" and IsControlKeyDown() then f:Hide() end
+        end)
+        eb:SetScript("OnTextChanged", function(self, byUser)
+            if byUser and f.url then self:SetText(f.url); self:HighlightText() end
+        end)
+        f.eb = eb
+        tinsert(UISpecialFrames, "BetterFiltersLinkBox")
+        PG.linkBox = f
+    end
+    f.url = url
+    f.title:SetText(label)
+    f.eb:SetText(url)
+    f:Show()
+    f.eb:SetFocus()
+    f.eb:HighlightText()
+end
+
 function PG.MPlusPrepare(members)
     local maps = PG.MapList()
     for _, m in ipairs(members) do
@@ -4761,6 +5143,7 @@ local function OverviewLine(i)
             if PG.refresh then PG.refresh() end
             return
         end
+        if self.link then PG.ShowLink(self.link.url, self.link.label) return end
         if not self.unit then return end
         local unit = self.unit
         if UnitGUID(unit) ~= self.guid then return end     -- the group changed
@@ -4776,6 +5159,20 @@ local function OverviewLine(i)
         elseif self.parse then pcall(PG.ParseTooltip, self)
         elseif self.mplus then pcall(PG.MPlusTooltip, self)
         elseif self.mapsTip then pcall(PG.MapsTooltip, self) end
+        if self.guessed or self.link then
+            local owned = GameTooltip:IsOwned(self) and GameTooltip:IsShown()
+            if not owned then GameTooltip:SetOwner(self, "ANCHOR_RIGHT") end
+            local first = not owned
+            if self.guessed then
+                if first then GameTooltip:SetText("Guessing Realm", 1, 0.5, 0); first = false
+                else GameTooltip:AddLine("Guessing Realm", 1, 0.5, 0) end
+            end
+            if self.link then
+                local t = self.link.search and "Click: search link to copy" or "Click: profile link to copy"
+                if first then GameTooltip:SetText(t, 0.7, 0.7, 0.7) else GameTooltip:AddLine(t, 0.7, 0.7, 0.7) end
+            end
+            GameTooltip:Show()
+        end
     end)
     l:SetScript("OnLeave", function(self)
         self:SetScript("OnUpdate", nil)
@@ -4796,13 +5193,29 @@ local function RefreshOverview()
     if PG.colHl then PG.colHl:Hide() end
     PG.LayoutModes()
     for _, b in ipairs(overview.modeButtons) do
-        b:SetState(b.key == mode and "sel" or "off", b.label)
+        b:SetState(b.key == mode and "sel" or "off", (PG.listing and b.key == "ilvl") and "Role" or b.label)
     end
 
-    pcall(LF.Update)
-    local members = OverviewMembers()
+    local members
+    if PG.listing then
+        members = PG.ListingMembers()
+        if not members then PG.CloseListing(true) return end       -- the listing is gone
+        overview.title:SetText("")
+        if db.overviewMode == "prog" or db.overviewMode == "parse" or db.overviewMode == "mplus" then
+            pcall(PG.ResolveRealms, members)
+        end
+    else
+        pcall(LF.Update)
+        members = OverviewMembers()
+        if PG.dock then overview.title:SetText("") end
+        -- the applicant under the mouse: shown where they would go in the group
+        if PG.dock and PG.previewID then
+            local pv = PG.PreviewMembers()
+            if pv then for _, m in ipairs(pv) do members[#members + 1] = m end end
+        end
+    end
     -- players who recently left, when asked for
-    if db.overviewLeft then
+    if db.overviewLeft and not PG.listing then
         for _, entry in pairs(LF.left) do
             local copy = {}
             for k, v in pairs(entry.member) do copy[k] = v end
@@ -4811,7 +5224,7 @@ local function RefreshOverview()
         end
     end
     local present = 0
-    for _, m in ipairs(members) do if not m.left then present = present + 1 end end
+    for _, m in ipairs(members) do if not m.left and not m.preview then present = present + 1 end end
     local progRaid, progData
     if mode == "prog" then progRaid, progData = PG.Prepare(members) end
     if mode == "parse" then PG.ParsePrepare(members) end
@@ -4819,7 +5232,11 @@ local function RefreshOverview()
     local groups = BuildOverviewGroups(members, mode)
 
     -- the raid picker only belongs to the Progress view
-    local top = (mode == "prog") and 102 or 74
+    local shift = PG.dock and 32 or 0          -- docked in our window: no header strip
+    local top = ((mode == "prog") and 102 or 74) - shift
+    overview.divider:SetShown(not PG.dock)
+    overview.picker:ClearAllPoints()
+    overview.picker:SetPoint("TOPLEFT", overview, "TOPLEFT", 12, -(74 - shift))
     overview.picker:SetShown(mode == "prog")
     if mode ~= "prog" then overview.menu:Hide() end
     overview.scroll:SetPoint("TOPLEFT", overview, "TOPLEFT", 12, -top)
@@ -4845,7 +5262,7 @@ local function RefreshOverview()
         l.head:SetWordWrap(false)
         l.sub:Hide()
         l.head:SetFontObject("GameFontNormal")
-        l.unit, l.guid, l.prog, l.parse, l.leftKey, l.mplus, l.mapsTip = nil, nil, nil, nil, nil, nil, nil
+        l.unit, l.guid, l.prog, l.parse, l.leftKey, l.mplus, l.mapsTip, l.guessed, l.link = nil, nil, nil, nil, nil, nil, nil, nil, nil
         if l.cells then for _, c in ipairs(l.cells) do c:Hide() end end
         if l.shade then for _, t in ipairs(l.shade) do t:Hide() end end
         l:SetScript("OnUpdate", nil)
@@ -4856,10 +5273,10 @@ local function RefreshOverview()
     end
 
     -- Ilvl view starts with the average of everyone
-    if mode == "ilvl" then
+    if mode == "ilvl" and not PG.listing then
         local sum, known = 0, 0
         for _, m in ipairs(members) do
-            if m.ilvl and not m.left then sum = sum + m.ilvl; known = known + 1 end
+            if m.ilvl and not m.left and not m.preview then sum = sum + m.ilvl; known = known + 1 end
         end
         local l = Next(26)
         l.bg:SetColorTexture(1, 0.82, 0, 0.20)
@@ -4927,8 +5344,15 @@ local function RefreshOverview()
             local r = Next()
             r.bg:SetColorTexture(1, 1, 1, 0.03)
             r.unit, r.guid = m.unit, m.unit and UnitGUID(m.unit) or nil
+            r.guessed = m.guessed and true or nil
+            if m.guessed then r.bg:SetColorTexture(1, 0.5, 0, 0.08) end
+            if m.preview then r.bg:SetColorTexture(1, 0.82, 0, 0.22) end
             r.hl:SetShown(m.unit ~= nil or m.left == true)
             r.leftKey = m.left and LeftKey(m) or nil
+            if (mode == "prog" or mode == "mplus" or mode == "parse") and not m.left then
+                r.link = PG.LinkFor(m, mode)         -- click: the player's page, to copy
+                if r.link then r.hl:SetShown(true) end
+            end
             r.head:Hide()
             r.role:SetAtlas(ROLE_ATLAS[m.role]); r.role:Show()
             local c2 = RAID_CLASS_COLORS and RAID_CLASS_COLORS[m.class]
@@ -4947,7 +5371,7 @@ local function RefreshOverview()
                 r.class:SetText(m.ptags ~= "" and m.ptags or (m.spec or ClassName(m.class)))
                 r.ilvl:SetText(m.psummary ~= "" and m.psummary or "-")
             else
-                r.ilvl:SetText(m.ilvl and ("%d"):format(math.floor(m.ilvl + 0.5)) or "?")
+                r.ilvl:SetText(m.ilvl and ("%d"):format(math.floor(m.ilvl + 0.5)) or (PG.listing and "" or "?"))
             end
             r.ilvl:Show()
             if mode == "mplus" then
@@ -4991,11 +5415,15 @@ local function RefreshOverview()
 
     -- Raid Buff view: say which buffs nobody brings
     if mode == "buff" then
-        local missing = MissingBuffClasses()
-        local names = {}
+        local missing = MissingBuffClasses(PG.listing and members or nil)
+        local names, covered, pvClass = {}, {}, {}
+        for _, m in ipairs(members) do if m.preview then pvClass[m.class] = true end end
         for _, file in ipairs(missing) do
             for _, b in ipairs(RAID_BUFFS) do
-                if b.class == file then names[#names + 1] = b.buff end
+                if b.class == file then
+                    -- a buff the applicant under the mouse would bring comes off the list
+                    if pvClass[file] then covered[#covered + 1] = b.buff else names[#names + 1] = b.buff end
+                end
             end
         end
         local l = Next()
@@ -5008,7 +5436,8 @@ local function RefreshOverview()
         l.head:SetPoint("TOPLEFT", 6, -4)
         l.head:SetWidth(OVERVIEW_W - 12)
         l.head:SetWordWrap(true)
-        l.head:SetText(#names > 0 and ("Missing: " .. table.concat(names, ", ")) or "Every raid buff is covered")
+        l.head:SetText((#names > 0 and ("Missing: " .. table.concat(names, ", ")) or "Every raid buff is covered")
+            .. (#covered > 0 and ("  |cffffd100The applicant brings: " .. table.concat(covered, ", ") .. "|r") or ""))
         local h = math.max(OVERVIEW_LINE, math.ceil(l.head:GetStringHeight() or 0) + 10)
         l:SetHeight(h)
         y = y - OVERVIEW_LINE + h
@@ -5029,14 +5458,18 @@ local function RefreshOverview()
         local l = Next()
         l.bg:SetColorTexture(0, 0, 0, 0)
         l.role:Hide(); l.name:Hide(); l.class:Hide(); l.ilvl:Hide()
-        l.head:Show(); l.head:SetTextColor(0.7, 0.7, 0.7); l.head:SetText("Nobody in your group.")
+        l.head:Show(); l.head:SetTextColor(0.7, 0.7, 0.7); l.head:SetText(PG.listing and "No member information for this listing." or "Nobody in your group.")
     end
 
     -- as tall as the content, up to what fits on screen below the window's top edge
     local maxH = math.max(300, (UIParent:GetHeight() or 900) - 140 - 84 - 40)
     overview.child:SetSize(OVERVIEW_W, math.max(y, 1))
     overview:SetHeight(top + 10 + math.min(y, maxH))
-    overview.scroll:SetVerticalScroll(math.min(overview.scroll:GetVerticalScroll(), math.max(0, y - maxH)))
+    local viewH = maxH
+    if PG.dock and (overview.scroll:GetHeight() or 0) > 0 then viewH = overview.scroll:GetHeight() end
+    overview.scroll:SetVerticalScroll(math.min(overview.scroll:GetVerticalScroll(), math.max(0, y - viewH)))
+    PG.UpdateBar()
+    C_Timer.After(0, PG.UpdateBar)
 end
 
 PG.refresh = RefreshOverview
@@ -5070,12 +5503,18 @@ local function CreateOverview()
     overview:SetClampedToScreen(true)
     overview:EnableMouse(true)
     overview:RegisterForDrag("LeftButton")
-    overview:SetScript("OnDragStart", overview.StartMoving)
+    overview:SetScript("OnDragStart", function(self)
+        if PG.dock then return end          -- docked in our window: not movable
+        self:StartMoving()
+    end)
     overview:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         -- keep the top-left corner as the anchor wherever it was dropped
         local left, top = self:GetLeft(), self:GetTop()
-        if left and top then
+        if PG.dock then
+            local W = _G.BetterFiltersWin
+            if W and W.Layout then W.Layout() end
+        elseif left and top then
             self:ClearAllPoints()
             self:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
         end
@@ -5087,6 +5526,7 @@ local function CreateOverview()
     edge:SetPoint("TOPLEFT", -1, 1)
     edge:SetPoint("BOTTOMRIGHT", 1, -1)
     edge:SetColorTexture(unpack(THEME.border))
+    overview.edge = edge
     local bg = overview:CreateTexture(nil, "BACKGROUND", nil, -1)
     bg:SetAllPoints()
     bg:SetColorTexture(unpack(THEME.bg))
@@ -5094,13 +5534,17 @@ local function CreateOverview()
     local title = overview:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOP", overview, "TOP", 0, -9)
     title:SetText("Group Overview")
+    overview.title = title
 
     local close = MakeToggleButton(overview, 0, 0, 20)
     close:SetHeight(18)
     close:ClearAllPoints()
     close:SetPoint("TOPRIGHT", overview, "TOPRIGHT", -8, -8)
     close:SetState("no", "x")
-    close:SetScript("OnClick", function() overview:Hide() end)
+    close:SetScript("OnClick", function()
+        if PG.dock then PG.CloseDock() else overview:Hide() end
+    end)
+    overview.close = close
 
     -- cogwheel: makes the whole panel (size and text) 30% bigger, or back to normal
     local OVERVIEW_BIG = 1.3
@@ -5142,6 +5586,7 @@ local function CreateOverview()
         GameTooltip:Show()
     end)
     cog:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    overview.cog = cog
     if db.overviewBig then overview:SetScale(OVERVIEW_BIG) end
 
     -- "Recently Left" checkbox, top left (off by default)
@@ -5159,6 +5604,7 @@ local function CreateOverview()
     tick:SetPoint("TOPLEFT", 4, -4)
     tick:SetPoint("BOTTOMRIGHT", -4, 4)
     tick:SetColorTexture(0.85, 0.2, 0.2, 1)
+    overview.leftBox = leftBox
     local function ApplyBox() tick:SetShown(db.overviewLeft and true or false) end
     ApplyBox()
     leftBox:SetScript("OnClick", function()
@@ -5179,6 +5625,7 @@ local function CreateOverview()
     divider:SetHeight(1)
     divider:SetPoint("TOPLEFT", overview, "TOPLEFT", 0, -32)
     divider:SetPoint("TOPRIGHT", overview, "TOPRIGHT", 0, -32)
+    overview.divider = divider
 
     -- how to group
     overview.modeButtons = {}
@@ -5250,6 +5697,39 @@ local function CreateOverview()
         self:SetVerticalScroll(math.max(0, math.min(max, self:GetVerticalScroll() - delta * OVERVIEW_LINE * 2)))
     end)
 
+    -- a slim scroll bar, only while docked in our window
+    local bar = CreateFrame("Frame", nil, overview)
+    bar:SetWidth(6)
+    bar:SetPoint("TOPLEFT", overview.scroll, "TOPRIGHT", 3, 0)
+    bar:SetPoint("BOTTOMLEFT", overview.scroll, "BOTTOMRIGHT", 3, 0)
+    bar:Hide()
+    local track = bar:CreateTexture(nil, "BACKGROUND")
+    track:SetAllPoints()
+    track:SetColorTexture(0, 0, 0, 0.35)
+    local thumb = CreateFrame("Button", nil, bar)
+    thumb:SetWidth(6)
+    thumb:SetHeight(30)
+    thumb:SetPoint("TOP", bar, "TOP", 0, 0)
+    local thumbTex = thumb:CreateTexture(nil, "ARTWORK")
+    thumbTex:SetAllPoints()
+    thumbTex:SetColorTexture(1, 0.82, 0, 0.55)
+    thumb:SetScript("OnMouseDown", function(self)
+        self.dragY = select(2, GetCursorPosition()) / overview:GetEffectiveScale()
+        self.dragScroll = overview.scroll:GetVerticalScroll()
+        self:SetScript("OnUpdate", function(me)
+            local view, total = overview.scroll:GetHeight(), overview.child:GetHeight()
+            local room = bar:GetHeight() - me:GetHeight()
+            if room <= 0 or total <= view then return end
+            local y = select(2, GetCursorPosition()) / overview:GetEffectiveScale()
+            local v = me.dragScroll + (me.dragY - y) * (total - view) / room
+            overview.scroll:SetVerticalScroll(math.max(0, math.min(total - view, v)))
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    overview.bar, overview.thumb = bar, thumb
+    overview.scroll:HookScript("OnVerticalScroll", function() PG.UpdateBar() end)
+    overview.scroll:HookScript("OnSizeChanged", function() PG.UpdateBar() end)
+
     local function UpdateButtons()
         for _, b in ipairs(overviewButtons) do
             b:SetState(overview:IsShown() and "yes" or "off", "Group Overview")
@@ -5260,7 +5740,10 @@ local function CreateOverview()
         RefreshOverview()
         InspectNext()
     end)
-    overview:HookScript("OnHide", UpdateButtons)
+    overview:HookScript("OnHide", function()
+        UpdateButtons()
+        if PG.dock and not PG.closing then PG.CloseDock(true) end    -- Escape: back to normal
+    end)
     local elapsed = 0
     overview:SetScript("OnUpdate", function(_, dt)
         elapsed = elapsed + dt
@@ -5273,8 +5756,14 @@ local function CreateOverview()
     overview:RegisterEvent("GROUP_ROSTER_UPDATE")
     overview:RegisterEvent("INSPECT_READY")
     overview:RegisterEvent("INSPECT_ACHIEVEMENT_READY")
+    overview:RegisterEvent("LFG_LIST_SEARCH_RESULT_UPDATED")
+    overview:RegisterEvent("LFG_LIST_SEARCH_RESULTS_RECEIVED")
     overview:SetScript("OnEvent", function(_, event, guid)
-        if event == "INSPECT_ACHIEVEMENT_READY" then
+        if event == "LFG_LIST_SEARCH_RESULT_UPDATED" then
+            if not (PG.listing and guid == PG.listing.id) then return end
+        elseif event == "LFG_LIST_SEARCH_RESULTS_RECEIVED" then
+            if not PG.listing then return end
+        elseif event == "INSPECT_ACHIEVEMENT_READY" then
             pcall(PG.AchReady, guid)
         elseif event == "INSPECT_READY" then
             if guid and guid == pendingInspect then
@@ -5301,6 +5790,184 @@ function ToggleOverview()
     if not overview then CreateOverview() end
     overview:SetShown(not overview:IsShown())
 end
+
+function PG.UpdateBar()
+    local o = overview
+    if not (o and o.bar) then return end
+    local view, total = o.scroll:GetHeight() or 0, o.child:GetHeight() or 0
+    if not (PG.dock and view > 0 and total > view + 1) then o.bar:Hide() return end
+    o.bar:Show()
+    local trackH = o.bar:GetHeight() or 0
+    local th = math.max(20, trackH * view / total)
+    o.thumb:SetHeight(th)
+    local frac = o.scroll:GetVerticalScroll() / (total - view)
+    o.thumb:ClearAllPoints()
+    o.thumb:SetPoint("TOP", o.bar, "TOP", 0, -frac * math.max(0, trackH - th))
+end
+
+-- The members of a search listing (name, class, spec, role of each), from the listing itself
+function PG.ListingMembers()
+    local L = PG.listing
+    if not L then return nil end
+    local info = C_LFGList.GetSearchResultInfo(L.id)
+    if not info then return nil end
+    local out = {}
+    local n = (usable(info.numMembers) and type(info.numMembers) == "number") and info.numMembers or 0
+    for i = 1, n do
+        local ok, p = pcall(C_LFGList.GetSearchResultPlayerInfo, L.id, i)
+        if ok and type(p) == "table" and usable(p.name) and type(p.name) == "string"
+            and usable(p.classFilename) and type(p.classFilename) == "string" then
+            local base, realm = p.name:match("^([^-]+)-(.+)$")
+            if not realm and usable(p.isLeader) and p.isLeader and usable(info.leaderName) and type(info.leaderName) == "string" then
+                local lb, lr = info.leaderName:match("^([^-]+)-(.+)$")
+                if lb == p.name then realm = lr end
+            end
+            local role = (usable(p.assignedRole) and p.assignedRole) or "DAMAGER"
+            if not ROLE_ATLAS[role] then role = "DAMAGER" end
+            local spec = (usable(p.specName) and type(p.specName) == "string" and p.specName ~= "") and p.specName or nil
+            out[#out + 1] = { name = base or p.name, fullName = base or p.name, realm = realm,
+                class = p.classFilename, role = role, spec = spec, leader = (usable(p.isLeader) and p.isLeader) and true or nil }
+        end
+    end
+    return out
+end
+
+-- Docks the Group Overview in our window. d = { kind = "listing", id, raid } shows the members
+-- of a listing; d = { kind = "group", raid } shows your own group next to your applicants.
+function PG.OpenDock(d)
+    local W = _G.BetterFiltersWin
+    if not (W and W.active and W.frame) then return end
+    if not overview then CreateOverview() end
+    local cur = PG.dock
+    if cur and d.kind == "group" and cur.kind == "group" and cur.raid == d.raid then return end   -- already so
+    if not cur then
+        local pt, rel, rp, x, y = overview:GetPoint(1)
+        overview.BFSaved = { shown = overview:IsShown(), pt = pt, rel = rel, rp = rp, x = x, y = y,
+            strata = overview:GetFrameStrata(), level = overview:GetFrameLevel() }
+        overview:SetParent(W.frame)
+        overview:SetFrameStrata(W.frame:GetFrameStrata())
+        overview:SetFrameLevel(W.frame:GetFrameLevel() + 120)
+        overview:SetScale(1)
+        overview:SetMovable(false)
+        overview.cog:Hide()
+        overview.leftBox:Hide()
+        overview.close:Hide()          -- the < on the row collapses it
+        overview.edge:Hide()           -- part of our window: no border of its own
+        W.overview = overview
+        if not overview.BFSizeHook then
+            overview.BFSizeHook = true
+            hooksecurefunc(overview, "SetHeight", function()
+                if W.overview and W.WinRelayout then W.WinRelayout() end
+            end)
+            -- whatever moves it while docked, it goes back to its place in the window
+            for _, fn in ipairs({ "SetPoint", "ClearAllPoints", "StopMovingOrSizing" }) do
+                hooksecurefunc(overview, fn, function()
+                    if W.overview and not W.laying and W.WinRelayout then W.WinRelayout() end
+                end)
+            end
+        end
+    end
+    PG.dock = d
+    if d.kind == "listing" then
+        PG.listing = { id = d.id, raid = d.raid }
+        W.listingID = d.id
+    else
+        PG.listing = nil
+        W.listingID = nil
+        db.overviewMode = d.raid and "prog" or "mplus"      -- the raid tab for a raid, the keys for a dungeon
+    end
+    overview.scroll:SetVerticalScroll(0)
+    overview:Show()
+    W.Layout()
+    RefreshOverview()
+    W.RefreshButtons()
+end
+
+-- The applicants to your listing: the one under the mouse is shown in the overview, where they would go
+function PG.PreviewMembers()
+    local id = PG.previewID
+    if not id then return nil end
+    local a, _, _, d = C_LFGList.GetApplicantInfo(id)
+    local n = (type(a) == "table") and a.numMembers or d
+    if not (usable(n) and type(n) == "number") then return nil end
+    local out = {}
+    for idx = 1, n do
+        local ok, am = pcall(ApplicantMember, id, idx)
+        if ok and am and am.name and am.class then
+            local base, realm = am.name:match("^([^-]+)-(.+)$")
+            local role = ROLE_ATLAS[am.role or ""] and am.role or "DAMAGER"
+            local spec
+            if am.specID and GetSpecializationInfoByID then
+                spec = select(2, GetSpecializationInfoByID(am.specID))
+                if not (usable(spec) and type(spec) == "string") then spec = nil end
+            end
+            out[#out + 1] = { name = base or am.name, fullName = base or am.name, realm = realm, class = am.class,
+                role = role, spec = spec, ilvl = (am.itemLevel and am.itemLevel > 0) and am.itemLevel or nil, preview = true }
+        end
+    end
+    return out
+end
+
+function PG.PreviewApplicant(id)
+    if PG.previewID == id then return end
+    PG.previewID = id
+    if overview and overview:IsShown() and PG.dock and PG.refresh then PG.refresh() end
+end
+
+-- hovering an applicant: after a tenth of a second the preview shows, and it goes when the mouse leaves
+function PG.HoverApplicant(frame, id)
+    PG.hoverFrame, PG.hoverID = frame, id
+    if PG.hoverTicker then return end
+    PG.hoverTicker = C_Timer.NewTicker(0.1, function()
+        local f = PG.hoverFrame
+        if f and f:IsMouseOver() then
+            if PG.previewID ~= PG.hoverID then PG.PreviewApplicant(PG.hoverID) end
+        else
+            if PG.hoverTicker then PG.hoverTicker:Cancel() end
+            PG.hoverTicker, PG.hoverFrame, PG.hoverID = nil, nil, nil
+            PG.PreviewApplicant(nil)
+        end
+    end)
+end
+
+function PG.OpenListing(id)
+    local sp = LFGListFrame and LFGListFrame.SearchPanel
+    PG.OpenDock({ kind = "listing", id = id, raid = (sp and sp.categoryID == RAID_CATEGORY_ID) and true or false })
+end
+
+-- Back to the normal Group Overview (where it was, shown or hidden as it was)
+function PG.CloseDock(forceHide)
+    if not (PG.dock and overview) then return end
+    local W = _G.BetterFiltersWin
+    local s = overview.BFSaved or {}
+    PG.dock, PG.listing, PG.previewID = nil, nil, nil
+    PG.closing = true
+    overview:SetParent(UIParent)
+    overview:SetFrameStrata(s.strata or "DIALOG")
+    if s.level then overview:SetFrameLevel(s.level) end
+    overview:SetMovable(true)
+    overview:SetScale(db.overviewBig and 1.3 or 1)
+    overview:ClearAllPoints()
+    if s.pt then
+        overview:SetPoint(s.pt, s.rel or UIParent, s.rp or s.pt, s.x or 0, s.y or 0)
+    else
+        overview:SetPoint("TOP", UIParent, "TOP", 0, -140)
+    end
+    overview.cog:Show()
+    overview.leftBox:Show()
+    overview.close:Show()
+    overview.edge:Show()
+    overview.title:SetText("Group Overview")
+    overview.BFSaved = nil
+    if W then W.overview = nil; W.listingID = nil end
+    if forceHide or not s.shown then overview:Hide() else RefreshOverview() end
+    PG.closing = false
+    if W and W.active then
+        W.Layout()
+        if W.RefreshButtons then W.RefreshButtons() end
+    end
+end
+PG.CloseListing = PG.CloseDock
 end   -- Group Overview
 
 -- kind = "dungeon" or "raid"; the raid panel has no Fit my group and no rating
@@ -5939,6 +6606,88 @@ local function DebugApp()
     end
 end
 
+-- /bf raid : what the game tells us about each member of the selected listing (temporary probe)
+local function DebugMembers()
+    local function Say(...) print("|cff33ff99BF raid:|r", ...) end
+    local sp = LFGListFrame and LFGListFrame.SearchPanel
+    local id = sp and sp.selectedResult
+    if not (id and usable(id)) then Say("select a listing in the list first") return end
+    local info = C_LFGList.GetSearchResultInfo(id)
+    local n = info and usable(info.numMembers) and info.numMembers or 0
+    Say("listing", tostring(id), "members", tostring(n))
+    local function Fmt(...)
+        local out = {}
+        for i = 1, select("#", ...) do
+            local v = select(i, ...)
+            if type(v) == "table" then
+                local t = {}
+                for k, x in pairs(v) do t[#t + 1] = tostring(k) .. "=" .. (usable(x) and tostring(x) or "?") end
+                table.sort(t)
+                out[#out + 1] = "{" .. table.concat(t, ",") .. "}"
+            else
+                out[#out + 1] = usable(v) and tostring(v) or "?"
+            end
+        end
+        return table.concat(out, " | ")
+    end
+    for _, fname in ipairs({ "GetSearchResultPlayerInfo", "GetSearchResultMemberInfo" }) do
+        local fn = C_LFGList[fname]
+        if not fn then
+            Say(fname, "does not exist")
+        else
+            local got = 0
+            for i = 1, math.max(n, 1) do
+                local ok, a, b, c, d, e, f, g = pcall(fn, id, i)
+                if ok and a ~= nil then
+                    got = got + 1
+                    if got <= 40 then Say(fname, i, Fmt(a, b, c, d, e, f, g)) end
+                elseif not ok then
+                    Say(fname, i, "error", tostring(a)) break
+                end
+            end
+            Say(fname, "returned data for", got, "of", n)
+        end
+    end
+end
+
+-- /bf realms : what Raider.IO and Archon Tooltip expose (temporary probe)
+local function DebugRealms()
+    local function Say(...) print("|cff33ff99BF realms:|r", ...) end
+    local function Keys(label, t)
+        if type(t) ~= "table" then Say(label, "is", type(t)) return end
+        local f, o = {}, {}
+        for k, v in pairs(t) do
+            local entry = tostring(k) .. (type(v) == "function" and "()" or type(v) == "table" and "{}" or "")
+            if type(v) == "function" then f[#f + 1] = entry else o[#o + 1] = entry end
+        end
+        table.sort(f); table.sort(o)
+        Say(label, "functions:", table.concat(f, " "))
+        Say(label, "other:", table.concat(o, " "))
+    end
+    Keys("RaiderIO", _G.RaiderIO)
+    Keys("ArchonTooltip", _G.ArchonTooltip)
+    local g = {}
+    for k, v in pairs(_G) do
+        if type(k) == "string" and (k:find("^RaiderIO") or k:find("^Archon") or k:find("^RIO")) then
+            g[#g + 1] = k .. (type(v) == "table" and "{}" or "")
+        end
+    end
+    table.sort(g)
+    Say("globals:", table.concat(g, " "))
+    -- what a profile holds
+    local name, realm = UnitFullName("player")
+    if _G.RaiderIO and RaiderIO.GetProfile then
+        local ok, res = pcall(RaiderIO.GetProfile, name, realm or GetRealmName())
+        if ok then Keys("RaiderIO profile (you)", res) end
+        if ok and type(res) == "table" then
+            Keys("  .mythicKeystoneProfile", res.mythicKeystoneProfile)
+            Keys("  .raidProfile", res.raidProfile)
+        end
+        local ok2, none = pcall(RaiderIO.GetProfile, "Xqzwvkj", realm or GetRealmName())
+        Say("unknown player returns:", ok2 and type(none) or "error")
+    end
+end
+
 SLASH_BETTERFILTERS1 = "/bf"
 SLASH_BETTERFILTERS2 = "/sgf"
 SlashCmdList["BETTERFILTERS"] = function(msg)
@@ -5952,9 +6701,21 @@ SlashCmdList["BETTERFILTERS"] = function(msg)
     elseif (msg or ""):lower():match("^frames") then
         local ok, err = pcall(DumpFrames)
         if not ok then print("|cff33ff99BF:|r frames error:", err) end
+    elseif (msg or ""):lower():match("^realms") then
+        local ok, err = pcall(DebugRealms)
+        if not ok then print("|cff33ff99BF:|r realms probe error:", err) end
+    elseif (msg or ""):lower():match("^raid") then
+        local ok, err = pcall(DebugMembers)
+        if not ok then print("|cff33ff99BF:|r raid probe error:", err) end
+    elseif (msg or ""):lower():match("^win") then
+        db.debug = not db.debug
+        local W = _G.BetterFiltersWin
+        print("|cff33ff99BF:|r window debug " .. (db.debug and "on" or "off") .. "; reskin=" .. tostring(db.reskin)
+            .. "; installed=" .. tostring(W and W.installed) .. "; active=" .. tostring(W and W.active)
+            .. "; disabled=" .. tostring(W and W.disabled))
     elseif (msg or ""):lower():match("^skin") then
         db.reskin = not (db.reskin ~= false)
-        print("|cff33ff99BF:|r window skin " .. (db.reskin and "on" or "off") .. ". Type /reload to apply.")
+        print("|cff33ff99BF:|r Better Filters window " .. (db.reskin and "on" or "off") .. ". Type /reload to apply.")
     elseif (msg or ""):lower():match("^minimap") then
         db.minimapHidden = not db.minimapHidden
         if _G.BetterFiltersMinimapButton then _G.BetterFiltersMinimapButton:SetShown(not db.minimapHidden) end
@@ -6057,7 +6818,7 @@ end
 
 local function PlaceRaiderIO()
     local anchor = _G.RaiderIO_ProfileTooltipAnchor
-    local window = PVEFrame or LFGListFrame
+    local window = (_G.BetterFiltersWin and BetterFiltersWin.active and BetterFiltersWin.frame) or PVEFrame or LFGListFrame
     if not (anchor and anchor.SetPoint and window) then return end
 
     local target = ShownPanel()
@@ -6172,6 +6933,20 @@ local function InstallTooltipFix()
             pcall(RaiseListingTooltip)
         end)
     end
+    -- the applicants to your own listing get the same treatment
+    if _G.LFGListApplicantMember_OnEnter then
+        hooksecurefunc("LFGListApplicantMember_OnEnter", function(self)
+            pcall(RaiseListingTooltip)
+            C_Timer.After(0, function() pcall(RaiseListingTooltip) end)
+            -- and the overview shows where this applicant (and anyone applying with them) would go
+            pcall(function()
+                local parent = self:GetParent()
+                local id = (parent and parent.applicantID) or self.applicantID
+                local PG = _G.BetterFiltersPG
+                if id and usable(id) and PG and PG.HoverApplicant then PG.HoverApplicant(self, id) end
+            end)
+        end)
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -6181,7 +6956,7 @@ end
 -- name that does not exist in this game version is simply skipped.
 
 do
-local PANEL_W, EXTRA = 240, 240              -- our panels, and how much wider the window gets
+local PANEL_W = 240                       -- our panels' width
 
 -- The window's own art is remembered as it is hidden, so Player vs. Player and Mythic+
 -- Dungeons (which are not ours to change) can have the game's window back.
@@ -6258,819 +7033,6 @@ local function FlatBox(f, bg, border, inset)
     b:SetColorTexture(unpack(bg or THEME.bg))
     f.BFBox = { edge = e, bg = b }
     return f.BFBox
-end
-
--- a Blizzard text button -> flat button
-local function SkinButton(btn)
-    if not btn or btn.BFSkinned then return end
-    btn.BFSkinned = true
-    Strip(btn)
-    for _, key in ipairs({ "Left", "Middle", "Right", "Center", "TopLeft", "TopRight", "BottomLeft", "BottomRight" }) do
-        local o = btn[key]
-        if o and o.SetAlpha then o:SetAlpha(0) end
-    end
-    for _, fn in ipairs({ "SetNormalTexture", "SetPushedTexture", "SetDisabledTexture", "SetHighlightTexture" }) do
-        if btn[fn] then pcall(btn[fn], btn, "") end
-    end
-    FlatBox(btn, TOGGLE_COLORS.off.bg, TOGGLE_COLORS.off.border)
-    local hover = btn:CreateTexture(nil, "HIGHLIGHT")
-    hover.BFOwn = true
-    hover:SetAllPoints()
-    hover:SetColorTexture(1, 0.82, 0, 0.10)
-end
-
-local function SkinTab(tab, selected)
-    if not tab then return end
-    Strip(tab)
-    for _, key in ipairs({ "Left", "Middle", "Right", "LeftActive", "MiddleActive", "RightActive", "LeftDisabled", "MiddleDisabled", "RightDisabled", "Center" }) do
-        local o = tab[key]
-        if o and o.SetAlpha then o:SetAlpha(0); o:Hide() end
-    end
-    local c = selected and TOGGLE_COLORS.sel or TOGGLE_COLORS.off
-    local box = FlatBox(tab, c.bg, c.border, 2)
-    box.bg:SetColorTexture(unpack(c.bg))
-    box.edge:SetColorTexture(unpack(c.border))
-    if not tab.BFHover then
-        tab.BFHover = tab:CreateTexture(nil, "HIGHLIGHT")
-        tab.BFHover.BFOwn = true
-        tab.BFHover:SetPoint("TOPLEFT", 2, -2)
-        tab.BFHover:SetPoint("BOTTOMRIGHT", -2, 2)
-        tab.BFHover:SetColorTexture(1, 0.82, 0, 0.10)
-    end
-end
-
-local function SkinTabs()
-    for i = 1, 8 do
-        local tab = _G["PVEFrameTab" .. i]
-        if tab then
-            -- the selected tab is the one the game has disabled
-            local selected = tab.IsEnabled and not tab:IsEnabled()
-            SkinTab(tab, selected)
-        end
-    end
-end
-
--- The window's background: a frame behind everything else in the window. It also covers
--- the Dungeon Finder / Raid Finder / Premade Groups column, which sticks out to the left
--- of the window's own edge.
-local function SkinWindowBackground()
-    if not PVEFrame then return end
-    local bg = PVEFrame.BFWindowBG
-    if not bg then
-        bg = CreateFrame("Frame", nil, PVEFrame)
-        bg:SetFrameLevel(PVEFrame:GetFrameLevel())
-        PVEFrame.BFWindowBG = bg
-        FlatBox(bg, THEME.bg, THEME.border)
-    end
-    local out = 0
-    local first = GroupFinderFrame and GroupFinderFrame.groupButton1
-    local winLeft, btnLeft = PVEFrame:GetLeft(), first and first:GetLeft()
-    if winLeft and btnLeft and btnLeft < winLeft then out = winLeft - btnLeft + 6 end
-    bg:ClearAllPoints()
-    bg:SetPoint("TOPLEFT", PVEFrame, "TOPLEFT", -out, 0)
-    bg:SetPoint("BOTTOMRIGHT", PVEFrame, "BOTTOMRIGHT", 0, 0)
-end
-
-function WS.Core()
-    if not PVEFrame then return end
-    Strip(PVEFrame)
-    for _, name in ipairs({ "PVEFrameBlueBG", "PVEFrameLeftInset", "PVEFrameBg", "PVEFrameTitleBg",
-        "PVEFrameBottomBg", "PVEFrameTopBorder", "PVEFramePortrait", "PVEFrameShadows" }) do
-        Strip(_G[name])
-        local o = _G[name]
-        WS.Log(o)
-        if o and o.SetAlpha then o:SetAlpha(0) end
-    end
-    for _, key in ipairs({ "Inset", "PortraitContainer", "LeftInset" }) do Strip(PVEFrame[key]) end
-    if PVEFrame.PortraitContainer then WS.Log(PVEFrame.PortraitContainer); PVEFrame.PortraitContainer:SetAlpha(0) end
-    WS.record = nil
-
-    -- (the background itself is a frame of its own: see SkinWindowBackground)
-
-    -- title in the addon's gold
-    local title = PVEFrame.TitleContainer and PVEFrame.TitleContainer.TitleText
-    if title and title.SetTextColor then
-        if not title.BFOrigColor then title.BFOrigColor = { title:GetTextColor() } end
-        title:SetTextColor(unpack(THEME.gold))
-    end
-
-    -- close button -> a small flat "x"
-    local close = PVEFrame.CloseButton or _G.PVEFrameCloseButton
-    if close and not close.BFSkinned then
-        close.BFSkinned = true
-        -- the button keeps working but is invisible; a small "x" of ours is drawn over it
-        close:SetAlpha(0)
-        local xf = CreateFrame("Frame", nil, PVEFrame)
-        xf:SetAllPoints(close)
-        xf:SetFrameLevel((LFGListFrame and LFGListFrame:GetFrameLevel() or 1) + 60)
-        xf.text = xf:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        xf.text:SetPoint("CENTER", 0, 1)
-        xf.text:SetText("x")
-        close.BFX = xf
-    end
-
-    -- keep the close button on top of our panel, which now sits under the window's corner
-    local closeBtn = PVEFrame.CloseButton or _G.PVEFrameCloseButton
-    if closeBtn and closeBtn.SetFrameLevel and LFGListFrame then
-        pcall(closeBtn.SetFrameLevel, closeBtn, LFGListFrame:GetFrameLevel() + 50)
-    end
-
-    SkinWindowBackground()
-    SkinTabs()
-    WS.skinned = true
-end
-
-local function SkinWindow()
-    WS.record = WS.stripped
-    local ok, err = pcall(WS.Core)
-    WS.record = nil
-    if not ok then error(err, 0) end
-end
-
--- Dungeons & Raids gets our look; the other tabs get the game's own window back
-function WS.Set(on)
-    if not PVEFrame or #WS.stripped == 0 then return end
-    for _, o in ipairs(WS.stripped) do
-        if on then
-            o:SetAlpha(0)
-            if o.GetObjectType and o:GetObjectType() == "Texture" then o:Hide() end
-        else
-            o:SetAlpha(o.BFOrigAlpha or 1)
-            if o.BFOrigShown then o:Show() end
-        end
-    end
-    if PVEFrame.BFWindowBG then PVEFrame.BFWindowBG:SetShown(on) end
-    if _G.LFGListFrame and LFGListFrame.BFBack then LFGListFrame.BFBack:SetShown(on) end
-    local close = PVEFrame.CloseButton or _G.PVEFrameCloseButton
-    if close then
-        close:SetAlpha(on and 0 or 1)
-        if close.BFX then close.BFX:SetShown(on) end
-    end
-    local title = PVEFrame.TitleContainer and PVEFrame.TitleContainer.TitleText
-    if title and title.BFOrigColor and not on then title:SetTextColor(unpack(title.BFOrigColor)) end
-    if title and on then title:SetTextColor(unpack(THEME.gold)) end
-    WS.skinned = on
-end
-
--- the Premade Groups pages
-function WS.PremadeCore()
-    local f = LFGListFrame
-    if not f then return end
-    Strip(f)
-    local back = f.BFBack
-    if not back then
-        back = CreateFrame("Frame", nil, f)
-        back:SetAllPoints(f)
-        back:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
-        f.BFBack = back
-        FlatBox(back, { 0.062, 0.054, 0.047, 1 }, THEME.border)
-    end
-
-    for _, pageKey in ipairs({ "CategorySelection", "SearchPanel", "EntryCreation", "ApplicationViewer" }) do
-        local page = f[pageKey]
-        if page then
-            Strip(page)
-            for _, key in ipairs({ "Inset", "ResultsInset", "InfoBackground", "NineSlice" }) do Strip(page[key]) end
-        end
-    end
-
-    -- text buttons
-    local cs, sp, ec, av = f.CategorySelection, f.SearchPanel, f.EntryCreation, f.ApplicationViewer
-    for _, b in ipairs({
-        cs and cs.FindGroupButton, cs and cs.StartGroupButton,
-        sp and sp.BackButton, sp and sp.BackToGroupButton, sp and sp.SignUpButton,
-        ec and ec.ListGroupButton, ec and ec.CancelButton,
-        av and av.BrowseGroupsButton, av and av.RemoveEntryButton, av and av.EditButton,
-    }) do
-        pcall(SkinButton, b)
-    end
-
-    -- search box
-    if sp and sp.SearchBox and not sp.SearchBox.BFSkinned then
-        sp.SearchBox.BFSkinned = true
-        pcall(SkinEditBox, sp.SearchBox)
-    end
-end
-
-local function SkinPremade()
-    -- the Premade Groups page of the Player vs. Player tab is not ours to change
-    if not WS.InDungeons() then return end
-    WS.record = WS.stripped
-    local ok, err = pcall(WS.PremadeCore)
-    WS.record = nil
-    if not ok then error(err, 0) end
-end
-
--- The Dungeon Finder / Raid Finder / Premade Groups buttons: the game's own buttons are
--- laid out by the game (it puts them straight back when moved), so they are hidden and
--- three flat buttons of ours take their place in the title bar. Clicking one presses the
--- game's button.
-local GROUP_BTN_W, GROUP_BTN_H = 102, 40
-local groupTabs = {}
-local GROUP_EDGE = 6      -- the buttons' distance from the window's left and top edges
-
-local groupOrig = {}
-local ReflowPages, PagesMoved, FitWindow, LayoutTabs, NarrowPage
-
-local function UpdateGroupTabs()
-    local gf = GroupFinderFrame
-    -- our title-bar buttons belong to the Dungeons & Raids tab only
-    local inTab = (gf and gf:IsVisible()) and true or false
-    for _, tab in ipairs(groupTabs) do tab:SetShown(inTab) end
-    if WS.skinned ~= inTab then pcall(WS.Set, inTab) end
-    if WS.wasIn ~= inTab then
-        WS.wasIn = inTab
-        if not inTab then
-            for _, f in ipairs(WS.saved) do pcall(WS.RestoreNative, f) end
-        end
-    end
-    local title = PVEFrame and PVEFrame.TitleContainer and PVEFrame.TitleContainer.TitleText
-    if title then title:SetAlpha(inTab and 0 or 1) end
-    local selected
-    -- the game moves its selection marker onto the chosen button
-    if gf and gf.selection and gf.selection.GetPoint then
-        local ok, _, rel = pcall(gf.selection.GetPoint, gf.selection, 1)
-        if ok and rel then
-            for i, o in ipairs(groupOrig) do
-                if o == rel then selected = i end
-            end
-        end
-    end
-    if not selected then
-        if _G.LFDParentFrame and LFDParentFrame:IsVisible() then selected = 1 end
-        if _G.RaidFinderFrame and RaidFinderFrame:IsVisible() then selected = 2 end
-        if _G.LFGListFrame and LFGListFrame:IsVisible() then selected = 3 end
-    end
-    for i, tab in ipairs(groupTabs) do
-        if tab.refresh and not (tab.iconDone and tab.ringDone) then tab.refresh() end
-        local c = (i == selected) and TOGGLE_COLORS.sel or TOGGLE_COLORS.off
-        tab.edge:SetColorTexture(unpack(c.border))
-        tab.bg:SetColorTexture(unpack(c.bg))
-    end
-end
-
--- text and the round icon / ring of one of the game's group buttons, wherever it keeps them
-local function ButtonParts(orig)
-    local name, icon, ring
-    local gname = orig.GetName and orig:GetName()
-    name = orig.name or orig.Name or orig.Text or (gname and _G[gname .. "Name"])
-    icon = orig.icon or orig.Icon or (gname and _G[gname .. "Icon"])
-    ring = orig.ring or orig.Ring or (gname and _G[gname .. "Ring"])
-    if not (name and name.GetText) then
-        name = nil
-        for _, r in ipairs({ orig:GetRegions() }) do
-            if r.GetObjectType and r:GetObjectType() == "FontString" and (r:GetText() or "") ~= "" then name = r break end
-        end
-    end
-    if not (icon and icon.GetTexture) then
-        icon, ring = nil, nil
-        local textures = {}
-        for _, r in ipairs({ orig:GetRegions() }) do
-            if r.GetObjectType and r:GetObjectType() == "Texture" and (r:GetAtlas() or r:GetTexture()) then
-                textures[#textures + 1] = r
-            end
-        end
-        -- the icon is the one drawn smallest of the textures that are not backgrounds
-        table.sort(textures, function(a, b) return (a:GetWidth() or 0) < (b:GetWidth() or 0) end)
-        icon = textures[1]
-        ring = textures[2]
-    end
-    return name, icon, ring
-end
-
-local GROUP_NAMES = {
-    _G.LOOKING_FOR_DUNGEON or "Dungeon Finder",
-    _G.RAID_FINDER or "Raid Finder",
-    _G.LFGLIST_NAME or "Premade Groups",
-}
-
-local function BuildGroupTabs()
-    local gf = GroupFinderFrame
-    if not (gf and PVEFrame) or #groupTabs > 0 then return end
-
-    local n = 0
-    for i = 1, 3 do
-        local orig = gf["groupButton" .. i]
-        if orig then
-            n = n + 1
-            local tab = CreateFrame("Button", nil, PVEFrame)
-            tab:SetSize(GROUP_BTN_W, GROUP_BTN_H)
-            tab:SetPoint("TOPLEFT", PVEFrame, "TOPLEFT", GROUP_EDGE + (n - 1) * (GROUP_BTN_W + 3), -GROUP_EDGE)
-            tab:SetFrameLevel(PVEFrame:GetFrameLevel() + 30)
-
-            tab.edge = tab:CreateTexture(nil, "BACKGROUND", nil, -8)
-            tab.edge:SetAllPoints()
-            tab.bg = tab:CreateTexture(nil, "BACKGROUND", nil, -7)
-            tab.bg:SetPoint("TOPLEFT", 1, -1)
-            tab.bg:SetPoint("BOTTOMRIGHT", -1, 1)
-            local hover = tab:CreateTexture(nil, "HIGHLIGHT")
-            hover:SetAllPoints()
-            hover:SetColorTexture(1, 0.82, 0, 0.10)
-
-            -- the same round icon as the game's button, smaller
-            tab.icon = tab:CreateTexture(nil, "ARTWORK")
-            tab.icon:SetSize(22, 22)
-            tab.icon:SetPoint("LEFT", 5, 0)
-            tab.ring = tab:CreateTexture(nil, "OVERLAY")
-            tab.ring:SetSize(30, 30)
-            tab.ring:SetPoint("CENTER", tab.icon, "CENTER", 0, 0)
-            local function Copy(from, to)
-                if not (from and to) then return end
-                local atlas = from.GetAtlas and from:GetAtlas()
-                if atlas then
-                    to:SetAtlas(atlas)
-                else
-                    to:SetTexture(from:GetTexture())
-                    to:SetTexCoord(from:GetTexCoord())
-                end
-            end
-            local nameFS, iconTex, ringTex = ButtonParts(orig)
-            -- the game sets the icons after it builds the buttons: copy again until they exist
-            tab.refresh = function()
-                if iconTex and not tab.iconDone then
-                    local has = (iconTex.GetAtlas and iconTex:GetAtlas()) or iconTex:GetTexture()
-                    if has then
-                        pcall(Copy, iconTex, tab.icon)
-                        tab.iconDone = true
-                    end
-                end
-                if ringTex and not tab.ringDone then
-                    local has = (ringTex.GetAtlas and ringTex:GetAtlas()) or ringTex:GetTexture()
-                    if has then
-                        pcall(Copy, ringTex, tab.ring)
-                        tab.ringDone = true
-                    end
-                end
-            end
-            tab.refresh()
-            groupOrig[n] = orig
-
-            tab.text = tab:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            tab.text:SetPoint("LEFT", 38, 0)
-            tab.text:SetWidth(GROUP_BTN_W - 42)
-            tab.text:SetJustifyH("LEFT")
-            tab.text:SetJustifyV("MIDDLE")
-            tab.text:SetWordWrap(true)
-            tab.text:SetMaxLines(2)
-            local label = nameFS and nameFS:GetText()
-            if not label or label == "" then label = GROUP_NAMES[i] end
-            tab.text:SetText(label)
-
-            tab:SetScript("OnClick", function()
-                orig:Click()
-                C_Timer.After(0, UpdateGroupTabs)
-            end)
-            groupTabs[n] = tab
-
-            -- the game's button stays, invisible and out of the way
-            orig:SetAlpha(0)
-            orig:EnableMouse(false)
-        end
-    end
-    if gf.selection then gf.selection:SetAlpha(0) end
-    -- keep the highlight and the page layout right whatever the game does
-    local acc = 0
-    PVEFrame:HookScript("OnUpdate", function(_, elapsed)
-        acc = acc + elapsed
-        if acc < 0.15 then return end
-        acc = 0
-        UpdateGroupTabs()
-        if FitWindow then pcall(FitWindow) end
-        if LayoutTabs then pcall(LayoutTabs) end
-        if PagesMoved and PagesMoved() then pcall(ReflowPages) end
-    end)
-    local title = PVEFrame.TitleContainer and PVEFrame.TitleContainer.TitleText
-    if title then title:SetAlpha(0) end
-
-    for _, page in ipairs({ _G.LFDParentFrame, _G.RaidFinderFrame, _G.LFGListPVEStub, _G.LFGListFrame }) do
-        if page and page.HookScript then
-            page:HookScript("OnShow", function() C_Timer.After(0, UpdateGroupTabs) end)
-        end
-    end
-    if _G.GroupFinderFrame_SelectGroupButton then
-        hooksecurefunc("GroupFinderFrame_SelectGroupButton", function() C_Timer.After(0, UpdateGroupTabs) end)
-    end
-    UpdateGroupTabs()
-end
-
-local function SkinGroupButtons()
-    BuildGroupTabs()
-    UpdateGroupTabs()
-end
-
--- The pages take the room the left column used to have. The game anchors them to its own
--- frames (and sets those anchors again now and then), so each page is anchored to the
--- window itself and put back whenever the game moves it.
-local extendedNow = false          -- is our panel making the window wider? (see FitWindow)
-local pageAnchoring = false
-
-local SEARCH_LIFT, BOTTOM_PAD = 30, 8
-local SEARCH_PAD = 6     -- Back / Sign Up: the same distance from the left, right and bottom edges
-
--- The Dungeon Finder anchors its role buttons and its Type dropdown to the BOTTOM of its
--- page, so moving the page's top never moved them. They are placed here, 10 lower.
-local LFD_LOWER = 10
-local function LFDPieces()
-    local q = _G.LFDQueueFrame
-    if not q then return {} end
-    return {
-        { _G.LFDQueueFrameRoleButtonTank, 50, 334 - LFD_LOWER, q },
-        { _G.LFDQueueFrameTypeDropdown, 131, 287 - LFD_LOWER, q },
-    }
-end
-
-local function SearchButtons()
-    local sp = _G.LFGListFrame and LFGListFrame.SearchPanel
-    if not sp then return {} end
-    return {
-        { sp.BackButton, "BOTTOMLEFT", SEARCH_PAD, sp },
-        { sp.SignUpButton, "BOTTOMRIGHT", -SEARCH_PAD, sp },
-    }
-end
-local CATEGORY_LIFT = 34       -- the category list sits higher: it has its own space at the top
-
-local function PageSpecs()
-    local specs = {}
-    local list = _G.LFGListFrame
-    if list then
-        specs[#specs + 1] = { list, 2, 8, -(8 + (extendedNow and EXTRA or 0)), -(GROUP_BTN_H + 6), PVEFrame }
-        if list.CategorySelection then
-            specs[#specs + 1] = { list.CategorySelection, 2, 0, 0, CATEGORY_LIFT, list }
-        end
-        -- the group list and the applicants: a little higher, and off the bottom edge
-        if list.SearchPanel then
-            specs[#specs + 1] = { list.SearchPanel, 2, 0, 0, SEARCH_LIFT, list, 0 }
-        end
-        if list.ApplicationViewer then
-            specs[#specs + 1] = { list.ApplicationViewer, 2, 0, 0, SEARCH_LIFT, list, BOTTOM_PAD }
-        end
-        if list.EntryCreation then
-            specs[#specs + 1] = { list.EntryCreation, 2, 0, 0, CATEGORY_LIFT, list }
-        end
-    end
-    -- Dungeon Finder / Raid Finder keep their own width: centred in the window
-    local cx = -(extendedNow and EXTRA / 2 or 0)
-    if _G.LFDParentFrame then specs[#specs + 1] = { LFDParentFrame, 1, cx, nil, -25, PVEFrame } end
-    -- the Raid Finder lays its top part out lower than the Dungeon Finder does
-    if _G.RaidFinderFrame then specs[#specs + 1] = { RaidFinderFrame, 1, cx, nil, -10, PVEFrame } end
-    return specs
-end
-
-local function Near(a, b) return math.abs((a or 0) - (b or 0)) < 0.5 end
-
--- did the game move any of the pages since we placed them?
-function PagesMoved()
-    if not PVEFrame or not WS.InDungeons() then return false end
-    for _, sp in ipairs(PageSpecs()) do
-        local page, rel0 = sp[1], sp[6]
-        if page:GetNumPoints() ~= sp[2] then return true end
-        local _, rel, _, x, y = page:GetPoint(1)
-        if rel ~= rel0 or not Near(y, sp[5]) then return true end
-        if sp[2] == 2 then
-            local _, rel2, _, x2, y2 = page:GetPoint(2)
-            if rel2 ~= rel0 or not Near(x, sp[3]) or not Near(x2, sp[4]) or not Near(y2, sp[7] or 0) then return true end
-        elseif not Near(x, sp[3]) or not Near(page:GetHeight(), PVEFrame:GetHeight() + sp[5]) then
-            return true
-        end
-    end
-    for _, e in ipairs(LFDPieces()) do
-        local f = e[1]
-        if f then
-            local _, rel, _, x, y = f:GetPoint(1)
-            if rel ~= e[4] or not Near(x, e[2]) or not Near(y, e[3]) then return true end
-        end
-    end
-    for _, e in ipairs(SearchButtons()) do
-        local b = e[1]
-        if b then
-            local _, rel, _, x, y = b:GetPoint(1)
-            if b:GetNumPoints() ~= 1 or rel ~= e[4] or not Near(x, e[3]) or not Near(y, SEARCH_PAD) then return true end
-        end
-    end
-    return false
-end
-
-function ReflowPages()
-    if pageAnchoring or not PVEFrame or not WS.InDungeons() then return end
-    pageAnchoring = true
-    local ok, err = pcall(function()
-        for _, sp in ipairs(PageSpecs()) do
-            local page, rel = sp[1], sp[6]
-            WS.SaveNative(page)
-            page:ClearAllPoints()
-            if sp[2] == 2 then
-                page:SetPoint("TOPLEFT", rel, "TOPLEFT", sp[3], sp[5])
-                page:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", sp[4], sp[7] or 0)
-            else
-                page:SetPoint("TOP", rel, "TOP", sp[3], sp[5])
-                -- ends at the bottom of the window, so the Find Group button sits at the
-                -- same distance from the bottom as on the Premade Groups pages
-                page:SetHeight(math.max(100, PVEFrame:GetHeight() + sp[5]))
-            end
-        end
-        for _, e in ipairs(LFDPieces()) do
-            if e[1] then
-                WS.SaveNative(e[1])
-                e[1]:ClearAllPoints()
-                e[1]:SetPoint("BOTTOMLEFT", e[4], "BOTTOMLEFT", e[2], e[3])
-            end
-        end
-        for _, e in ipairs(SearchButtons()) do
-            if e[1] then
-                WS.SaveNative(e[1])
-                e[1]:ClearAllPoints()
-                e[1]:SetPoint(e[2], e[4], e[2], e[3], SEARCH_PAD)
-            end
-        end
-    end)
-    pageAnchoring = false
-    if not ok then print("|cff33ff99BF:|r page layout:", err) end
-    pcall(LayoutTabs)
-end
-
--- The tabs under the window (Dungeons & Raids / Player vs. Player / Mythic+ Dungeons):
--- sized to fit the window and centred under it, clear of our panel on the right.
-local tabsAnchoring, tabsBaseY = false, nil
-
-function LayoutTabs()
-    if tabsAnchoring or not PVEFrame then return end
-    -- the three buttons in the title bar: fixed size on the narrow pages, filling the
-    -- window's width on the wide ones
-    local gt = #groupTabs
-    if gt > 0 then
-        local baseW = (PVEFrame:GetWidth() or 0) - (extendedNow and EXTRA or 0)
-        local gw = NarrowPage() and GROUP_BTN_W or math.floor((baseW - 2 * GROUP_EDGE - 3 * (gt - 1)) / gt)
-        if groupTabs[1].curW ~= gw then
-            for i, t in ipairs(groupTabs) do
-                t.curW = gw
-                t:SetWidth(gw)
-                t:ClearAllPoints()
-                t:SetPoint("TOPLEFT", PVEFrame, "TOPLEFT", GROUP_EDGE + (i - 1) * (gw + 3), -GROUP_EDGE)
-                t.text:SetWidth(gw - 42)
-            end
-        end
-    end
-    local tabs = {}
-    for i = 1, 8 do
-        local t = _G["PVEFrameTab" .. i]
-        if t and t:IsShown() then tabs[#tabs + 1] = t end
-    end
-    if #tabs == 0 then return end
-    if not tabsBaseY then
-        local pt, _, relPt, _, y = tabs[1]:GetPoint(1)
-        tabsBaseY = (pt == "TOPLEFT" and relPt == "BOTTOMLEFT" and y) or -2
-    end
-    local W = (PVEFrame:GetWidth() or 0) - (extendedNow and EXTRA or 0)
-    local gap = 3
-    local w = math.max(96, math.min(150, math.floor((W - 16 - gap * (#tabs - 1)) / #tabs)))
-    local x0 = math.floor((W - (w * #tabs + gap * (#tabs - 1))) / 2)
-    local fine = true
-    for i, t in ipairs(tabs) do
-        local _, rel, _, x = t:GetPoint(1)
-        if t:GetNumPoints() ~= 1 or rel ~= PVEFrame or not Near(x, x0 + (i - 1) * (w + gap)) or not Near(t:GetWidth(), w) then
-            fine = false
-        end
-    end
-    if fine then return end
-    tabsAnchoring = true
-    for i, t in ipairs(tabs) do
-        t:ClearAllPoints()
-        t:SetPoint("TOPLEFT", PVEFrame, "BOTTOMLEFT", x0 + (i - 1) * (w + gap), tabsBaseY)
-        t:SetWidth(w)
-    end
-    tabsAnchoring = false
-end
-
-local premadeHooked = false
-
-local function ReflowPremade()
-    ReflowPages()
-    if premadeHooked then return end
-    premadeHooked = true
-    local list = _G.LFGListFrame
-    local pages = { list and list.SearchPanel and list.SearchPanel.BackButton, list and list.SearchPanel and list.SearchPanel.SignUpButton, list, list and list.CategorySelection, list and list.EntryCreation, list and list.SearchPanel, list and list.ApplicationViewer, _G.LFDParentFrame, _G.RaidFinderFrame }
-    for _, page in pairs(pages) do
-        for _, fn in ipairs({ "SetPoint", "SetAllPoints", "ClearAllPoints" }) do
-            hooksecurefunc(page, fn, function()
-                if not pageAnchoring then C_Timer.After(0, function() pcall(ReflowPages) end) end
-            end)
-        end
-    end
-    -- put things right the moment a page shows or hides, not a moment later
-    local function Refit()
-        pcall(UpdateGroupTabs)
-        if FitWindow then pcall(FitWindow) end
-        pcall(ReflowPages)
-    end
-    local shown = { list, _G.LFDParentFrame, _G.RaidFinderFrame, _G.LFGListPVEStub, _G.GroupFinderFrame }
-    if list then
-        for _, k in ipairs({ "CategorySelection", "SearchPanel", "EntryCreation", "ApplicationViewer" }) do
-            shown[#shown + 1] = list[k]
-        end
-    end
-    for _, f in pairs(shown) do
-        if f.HookScript then
-            f:HookScript("OnShow", Refit)
-            f:HookScript("OnHide", Refit)
-        end
-    end
-end
-
-local nativeW, nativeH, lastFit
-local fitting = false
-local NARROW_W = 354
-
--- our panels belong to the Premade Groups pages: one only counts while that page is on
--- screen (after a /reload the applicants panel is "shown" while the Dungeon Finder is up)
-local function PanelOn(p)
-    if not (p and p:IsShown()) then return false end
-    local l = _G.LFGListFrame
-    return (l and l:IsVisible()) and true or false
-end
-
-local function AnyOurPanelShown()
-    for _, p in ipairs({ panel, raidPanel, appPanel, appRaidPanel }) do
-        if PanelOn(p) then return true end
-    end
-    return false
-end
-
--- the tallest of our panels that is showing
-local function PanelHeight()
-    local h = 0
-    for _, p in ipairs({ panel, raidPanel, appPanel, appRaidPanel }) do
-        if PanelOn(p) then h = math.max(h, p:GetHeight() or 0) end
-    end
-    return h
-end
-
--- The Premade Groups pages may or may not stretch with the window by themselves. Any
--- that did not get the extra height here, so the list shows more groups.
-local function StretchPages(delta)
-    local list = LFGListFrame
-    if not list then return end
-    -- LFGListFrame is anchored to LFGListPVEStub, which has a fixed height of its own:
-    -- that is the one that has to grow (the pages are anchored to LFGListFrame)
-    local frames = { _G.LFGListPVEStub, list, list.CategorySelection, list.SearchPanel, list.EntryCreation, list.ApplicationViewer }
-    for _, f in ipairs(frames) do
-        if f and not f.BFBaseHeight then f.BFBaseHeight = f:GetHeight() end
-    end
-    C_Timer.After(0, function()
-        for _, f in ipairs(frames) do
-            local base = f and f.BFBaseHeight
-            if base and base > 0 then
-                if delta > 0 then
-                    if f:GetHeight() < base + delta - 1 then
-                        f:SetHeight(base + delta)
-                        f.BFStretched = true
-                    end
-                elseif f.BFStretched then
-                    f:SetHeight(base)
-                    f.BFStretched = nil
-                end
-            end
-        end
-    end)
-end
-
--- make the window wide and tall enough for our panel while one is showing
--- the pages that only hold a short column (the finders, the category list) get a narrow
--- window; the group lists and forms get the full width
-function NarrowPage()
-    if _G.LFDParentFrame and LFDParentFrame:IsVisible() then return true end
-    if _G.RaidFinderFrame and RaidFinderFrame:IsVisible() then return true end
-    local l = _G.LFGListFrame
-    if l and l:IsVisible() and l.CategorySelection and l.CategorySelection:IsShown() then return true end
-    if l and l:IsVisible() and l.EntryCreation and l.EntryCreation:IsShown() then return true end
-    if l and l:IsVisible() and l.ApplicationViewer and l.ApplicationViewer:IsShown() then return true end
-    return false
-end
-
-function FitWindow()
-    if not PVEFrame or fitting then return end
-    -- Player vs. Player and Mythic+ Dungeons size the window themselves: hands off
-    local inTab = WS.InDungeons()
-    if not inTab then
-        lastFit = nil
-        extendedNow = false
-        -- the game does not always resize the window when the tab changes: whatever size
-        -- of ours is still on it goes back to the normal one
-        if nativeW and WS.ourW and WS.ourH then
-            fitting = true
-            if Near(PVEFrame:GetHeight(), WS.ourH) then PVEFrame:SetHeight(nativeH) end
-            if Near(PVEFrame:GetWidth(), WS.ourW) then PVEFrame:SetWidth(nativeW) end
-            fitting = false
-            WS.ourW, WS.ourH = nil, nil
-        end
-        return
-    end
-    if not nativeW then nativeW, nativeH = PVEFrame:GetWidth(), PVEFrame:GetHeight() end
-    local w = NarrowPage() and NARROW_W or nativeW
-    local h = nativeH
-    local panelShown = inTab and AnyOurPanelShown()
-    if panelShown then
-        w = w + EXTRA
-        h = math.max(nativeH, PanelHeight())
-    end
-    local key = w .. "x" .. h
-    if key == lastFit and Near(PVEFrame:GetWidth(), w) and Near(PVEFrame:GetHeight(), h) then return end
-    lastFit = key
-    extendedNow = panelShown
-    fitting = true
-    PVEFrame:SetSize(w, h)
-    fitting = false
-    WS.ourW, WS.ourH = w, h
-    pcall(ReflowPremade)
-    StretchPages(h - nativeH)
-end
-
--- our panel becomes the right-hand column of the window, flush with its top and edge
-local function DockPanel(p)
-    if not (p and PVEFrame) then return end
-    p:ClearAllPoints()
-    p:SetPoint("TOPRIGHT", PVEFrame, "TOPRIGHT", 0, 0)
-    p:HookScript("OnShow", function() pcall(FitWindow) end)
-    p:HookScript("OnHide", function() C_Timer.After(0, function() pcall(FitWindow) end) end)
-    -- the page holding our panels showing or hiding changes the size too
-    if LFGListFrame and not LFGListFrame.BFFitHooked then
-        LFGListFrame.BFFitHooked = true
-        LFGListFrame:HookScript("OnShow", function() lastFit = nil; pcall(FitWindow) end)
-        LFGListFrame:HookScript("OnHide", function() lastFit = nil; pcall(FitWindow) end)
-    end
-    -- some panels change height (the note box folding away): follow it
-    hooksecurefunc(p, "SetHeight", function() if p:IsShown() then pcall(FitWindow) end end)
-    if p:IsShown() then pcall(FitWindow) end
-end
-
-function InstallSkin()
-    if db.reskin == false then return end
-    local steps = {
-        { "window", SkinWindow },
-        { "premade pages", SkinPremade },
-        { "group buttons", SkinGroupButtons },
-        { "premade room", ReflowPremade },
-        { "dock panels", function()
-            for _, p in ipairs({ panel, raidPanel, appPanel, appRaidPanel }) do DockPanel(p) end
-        end },
-    }
-    for _, step in ipairs(steps) do
-        local ok, err = pcall(step[2])
-        if not ok then print("|cff33ff99BF:|r skin step '" .. step[1] .. "' failed:", err) end
-    end
-
-    -- the game restyles tabs when they change; restyle them again straight after
-    if PanelTemplates_SelectTab then
-        hooksecurefunc("PanelTemplates_SelectTab", function(tab)
-            if tab and tab.GetParent and tab:GetParent() == PVEFrame then pcall(SkinTab, tab, true) end
-        end)
-    end
-    if PanelTemplates_DeselectTab then
-        hooksecurefunc("PanelTemplates_DeselectTab", function(tab)
-            if tab and tab.GetParent and tab:GetParent() == PVEFrame then pcall(SkinTab, tab, false) end
-        end)
-    end
-    -- the game lays the bottom tabs out again every time the window opens: put them back
-    -- the instant it does, so they never show in the game's places
-    for i = 1, 8 do
-        local tab = _G["PVEFrameTab" .. i]
-        if tab then
-            for _, fn in ipairs({ "SetPoint", "SetWidth", "Show" }) do
-                hooksecurefunc(tab, fn, function()
-                    if not tabsAnchoring then pcall(LayoutTabs) end
-                end)
-            end
-        end
-    end
-    -- pages can be built the first time they are opened: run again when the window shows
-    -- the window must be the right size the moment it opens, not a few frames later: fit
-    -- it straight away, and again whenever the game sets its size
-    local function Resync()
-        lastFit = nil
-        pcall(FitWindow)
-        pcall(ReflowPages)
-        pcall(LayoutTabs)
-        pcall(UpdateGroupTabs)
-    end
-    for _, fn in ipairs({ "SetSize", "SetWidth", "SetHeight" }) do
-        hooksecurefunc(PVEFrame, fn, function()
-            if not fitting then
-                lastFit = nil
-                pcall(FitWindow)
-            end
-        end)
-    end
-    PVEFrame:HookScript("OnShow", function()
-        pcall(SkinWindow)
-        pcall(SkinPremade)
-        pcall(SkinGroupButtons)
-        pcall(ReflowPremade)
-        Resync()
-        -- the left column is only laid out once the window is up: measure again
-        C_Timer.After(0, function() pcall(SkinWindowBackground) end)
-    end)
-    LFGListFrame:HookScript("OnShow", function()
-        C_Timer.After(0, function() pcall(SkinPremade) end)
-    end)
 end
 
 -- /bf geo : sizes and anchors of the Premade Groups pieces (for fixing the layout)
@@ -7198,6 +7160,563 @@ function DumpFrames(which)
     for i = 1, 4 do
         local t = _G["PVEFrameTab" .. i]
         if t then Say("PVEFrameTab" .. i, tostring(t:GetText()), "enabled:", tostring(t:IsEnabled())) end
+    end
+end
+
+---------------------------------------------------------------------------
+-- The Better Filters window
+-- Choosing Dungeons or Raids in Premade Groups moves the game's Premade Groups page
+-- into a window of ours (movable, flat look, our panel docked on its right). Back (or
+-- any other category) returns the page to the game's own window, which is left as it
+-- is. Closing ours with the X or Escape only hides it.
+---------------------------------------------------------------------------
+local BFW = { active = false, holdUntil = 0 }
+_G.BetterFiltersWin = BFW
+
+BFW.W, BFW.H, BFW.HEAD, BFW.LIFT, BFW.BOTTOM = 563, 428, 30, 14, 8
+BFW.ours = {}                                -- textures of ours that belong to the look
+
+function BFW.Panels() return { panel, raidPanel, appPanel, appRaidPanel } end
+
+-- the window is anchored by its top-left corner, so it grows to the right and downwards
+function BFW.Anchor()
+    local f = BFW.frame
+    if not f then return end
+    local left, top = f:GetLeft(), f:GetTop()
+    if left and top then
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    end
+end
+
+function BFW.Get()
+    if BFW.frame then return BFW.frame end
+    local f = CreateFrame("Frame", "BetterFiltersWindow", UIParent)
+    BFW.frame = f
+    f:SetSize(BFW.W, BFW.H)
+    f:SetFrameStrata("HIGH")
+    f:SetMovable(true)
+    f:SetClampedToScreen(true)
+    f:EnableMouse(true)
+    f:SetToplevel(true)
+    f:Hide()
+    FlatBox(f, THEME.bg, THEME.border)
+
+    local pos = db and db.windowPos
+    if type(pos) == "table" and pos[1] then
+        f:SetPoint(pos[1], UIParent, pos[2] or pos[1], pos[3] or 0, pos[4] or 0)
+        f.placed = true
+    else
+        f:SetPoint("CENTER", UIParent, "CENTER", -100, 0)
+    end
+
+    -- header: title, drag area and close button, above whatever the page lays under it
+    local head = CreateFrame("Frame", nil, f)
+    head:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    head:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, 0)
+    head:SetHeight(BFW.HEAD)
+    head:SetFrameLevel(f:GetFrameLevel() + 100)
+    head:EnableMouse(true)
+    head:RegisterForDrag("LeftButton")
+    head:SetScript("OnDragStart", function() f:StartMoving() end)
+    head:SetScript("OnDragStop", function()
+        f:StopMovingOrSizing()
+        BFW.Anchor()
+        local pt, _, rp, x, y = f:GetPoint()
+        if db and pt then db.windowPos = { pt, rp, x, y } end
+    end)
+    f.head = head
+    f.title = head:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    f.title:SetPoint("TOP", head, "TOP", 0, -8)
+    f.title:SetTextColor(unpack(THEME.gold))
+
+    local close = CreateFrame("Button", nil, head)
+    close:SetSize(22, 22)
+    close:SetPoint("TOPRIGHT", head, "TOPRIGHT", -5, -4)
+    local x = close:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    x:SetPoint("CENTER", 0, 1)
+    x:SetText("x")
+    x:SetTextColor(0.8, 0.8, 0.8)
+    close:SetScript("OnEnter", function() x:SetTextColor(unpack(THEME.gold)) end)
+    close:SetScript("OnLeave", function() x:SetTextColor(0.8, 0.8, 0.8) end)
+    close:SetScript("OnClick", function() f:Hide() end)
+
+    f:SetScript("OnHide", function()
+        if BFW.active and not BFW.leaving then BFW.Leave(false) end
+    end)
+    tinsert(UISpecialFrames, "BetterFiltersWindow")
+    return f
+end
+
+-- what the game's own art of the page looks like in ours: flat, dark, thin borders
+function BFW.WinOwn(frame)
+    local box = frame.BFBox
+    if box then
+        BFW.ours[#BFW.ours + 1] = box.edge
+        BFW.ours[#BFW.ours + 1] = box.bg
+    end
+end
+
+function BFW.WinSkinButton(btn)
+    if not btn or btn.BFWSkin then return end
+    btn.BFWSkin = true
+    Strip(btn)
+    for _, key in ipairs({ "Left", "Middle", "Right", "Center", "TopLeft", "TopRight", "BottomLeft", "BottomRight" }) do
+        local o = btn[key]
+        if o and o.SetAlpha then WS.Log(o); o:SetAlpha(0) end
+    end
+    for _, fn in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+        local t = btn[fn] and btn[fn](btn)
+        if t and t.SetAlpha then WS.Log(t); t:SetAlpha(0) end
+    end
+    FlatBox(btn, TOGGLE_COLORS.off.bg, TOGGLE_COLORS.off.border)
+    BFW.WinOwn(btn)
+    local hover = btn:CreateTexture(nil, "HIGHLIGHT")
+    hover.BFOwn = true
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, 0.82, 0, 0.10)
+    BFW.ours[#BFW.ours + 1] = hover
+end
+
+function BFW.WinSkinEditBox(eb)
+    if not eb or eb.BFWSkin then return end
+    eb.BFWSkin = true
+    for _, region in ipairs({ eb:GetRegions() }) do
+        if region.GetObjectType and region:GetObjectType() == "Texture" then
+            WS.Log(region); region:SetAlpha(0); region:Hide()
+        end
+    end
+    local edge = eb:CreateTexture(nil, "BACKGROUND", nil, -2)
+    edge:SetPoint("TOPLEFT", -1, 1)
+    edge:SetPoint("BOTTOMRIGHT", 1, -1)
+    edge:SetColorTexture(unpack(THEME.border))
+    local bg = eb:CreateTexture(nil, "BACKGROUND", nil, -1)
+    bg:SetAllPoints()
+    bg:SetColorTexture(unpack(THEME.field))
+    BFW.ours[#BFW.ours + 1] = edge
+    BFW.ours[#BFW.ours + 1] = bg
+end
+
+-- strips the pages' art (remembered, so it can be put back) and adds our flat look
+function BFW.Skin()
+    local f = LFGListFrame
+    if not f then return end
+    WS.record = WS.stripped
+    local ok, err = pcall(function()
+        Strip(f)
+        if not f.BFBack then
+            local back = CreateFrame("Frame", nil, f)
+            back:SetAllPoints(f)
+            back:SetFrameLevel(math.max(0, f:GetFrameLevel() - 1))
+            f.BFBack = back
+            FlatBox(back, { 0.062, 0.054, 0.047, 1 }, THEME.border)
+        end
+        for _, key in ipairs({ "SearchPanel", "EntryCreation", "ApplicationViewer" }) do
+            local page = f[key]
+            if page then
+                Strip(page)
+                for _, k in ipairs({ "Inset", "ResultsInset", "InfoBackground", "NineSlice" }) do Strip(page[k]) end
+            end
+        end
+        local sp, ec, av = f.SearchPanel, f.EntryCreation, f.ApplicationViewer
+        for _, b in ipairs({
+            sp and sp.BackButton, sp and sp.BackToGroupButton, sp and sp.SignUpButton,
+            ec and ec.ListGroupButton, ec and ec.CancelButton,
+            av and av.BrowseGroupsButton, av and av.RemoveEntryButton, av and av.EditButton,
+        }) do
+            pcall(BFW.WinSkinButton, b)
+        end
+        if sp and sp.SearchBox then pcall(BFW.WinSkinEditBox, sp.SearchBox) end
+    end)
+    WS.record = nil
+    if not ok then print("|cff33ff99BF:|r window skin:", err) end
+end
+
+-- on: our look; off: the game's art is back
+function BFW.Style(on)
+    for _, o in ipairs(WS.stripped) do
+        if on then
+            o:SetAlpha(0)
+            if o.GetObjectType and o:GetObjectType() == "Texture" then o:Hide() end
+        else
+            o:SetAlpha(o.BFOrigAlpha or 1)
+            if o.BFOrigShown then o:Show() end
+        end
+    end
+    for _, t in ipairs(BFW.ours) do t:SetShown(on) end
+    if LFGListFrame and LFGListFrame.BFBack then LFGListFrame.BFBack:SetShown(on) end
+end
+
+function BFW.WinPanelOn(p)
+    return p and p:IsShown() and LFGListFrame and LFGListFrame:IsVisible()
+end
+
+function BFW.PanelBox()
+    local extra, h = 0, 0
+    for _, p in ipairs(BFW.Panels()) do
+        if BFW.WinPanelOn(p) then
+            extra = PANEL_W
+            h = math.max(h, p:GetHeight() or 0)
+        end
+    end
+    return extra, h
+end
+
+function BFW.DockPanels(on)
+    local win = BFW.frame
+    for _, p in ipairs(BFW.Panels()) do
+        p:ClearAllPoints()
+        if on and win then
+            p:SetPoint("TOPRIGHT", win, "TOPRIGHT", 0, 0)
+        else
+            p:SetPoint("TOPLEFT", PVEFrame or LFGListFrame, "TOPRIGHT", 4, 0)
+        end
+    end
+end
+
+-- the page and its pieces, placed in the window (the game's own places are remembered)
+function BFW.Layout()
+    if BFW.laying or not BFW.active then return end
+    local win, lf = BFW.frame, LFGListFrame
+    if not (win and lf) then return end
+    BFW.laying = true
+    local ok, err = pcall(function()
+        local extra, ph = BFW.PanelBox()
+        local ov = BFW.overview
+        local ovw = ov and ((ov:GetWidth() or 0) + 2) or 0       -- 2 pixels clear of the filter panel's border
+        -- your own listing's applicants need less room than a list of groups
+        local base = (lf.ApplicationViewer and lf.ApplicationViewer:IsShown()) and 354 or BFW.W
+        win:SetSize(base + extra + ovw, math.max(BFW.H, ph))
+        -- the title is centred over the list, clear of the panels on the right
+        if win.title and win.head then
+            win.title:ClearAllPoints()
+            win.title:SetPoint("TOP", win.head, "TOP", -(extra + ovw) / 2, -8)
+        end
+        if ov then
+            -- as tall as the window; the member list scrolls inside it
+            ov:ClearAllPoints()
+            ov:SetPoint("TOPRIGHT", win, "TOPRIGHT", -(extra + 2), -BFW.HEAD)       -- under the title bar
+            ov:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -(extra + 2), 0)
+        end
+        local function Two(page, rel, tl, br, ty, by)
+            if not page then return end
+            WS.SaveNative(page)
+            page:ClearAllPoints()
+            page:SetPoint("TOPLEFT", rel, "TOPLEFT", tl, ty)
+            page:SetPoint("BOTTOMRIGHT", rel, "BOTTOMRIGHT", br, by)
+        end
+        Two(lf, win, 8, -(8 + extra + ovw), -BFW.HEAD, BFW.BOTTOM)
+        Two(lf.SearchPanel, lf, 0, 0, BFW.LIFT, 0)
+        Two(lf.ApplicationViewer, lf, 0, 0, BFW.LIFT, BFW.BOTTOM)
+        Two(lf.EntryCreation, lf, 0, 0, BFW.LIFT + 4, 0)
+        Two(lf.CategorySelection, lf, 0, 0, 0, 0)
+        -- Browse Groups / Delist / Edit: three equal buttons across the page
+        local av = lf.ApplicationViewer
+        if av then
+            local btns = { av.BrowseGroupsButton, av.RemoveEntryButton, av.EditButton }
+            local gap, pad = 6, 6
+            local w = ((lf:GetWidth() or 300) - 2 * pad - 2 * gap) / 3
+            if w > 40 then
+                for i, b in ipairs(btns) do
+                    WS.SaveNative(b)
+                    if not b.BFNativeW then
+                        b.BFNativeW = b:GetWidth()
+                        BFW.sized = BFW.sized or {}
+                        BFW.sized[#BFW.sized + 1] = b
+                    end
+                    -- one common height: the game's own distance for the first button
+                    local f1 = btns[1]
+                    local y = (f1 and f1.BFNative and f1.BFNative[1] and f1.BFNative[1][5]) or 6
+                    b:ClearAllPoints()
+                    b:SetPoint("BOTTOMLEFT", av, "BOTTOMLEFT", pad + (i - 1) * (w + gap), y)
+                    b:SetWidth(w)
+                end
+            end
+        end
+        local sp = lf.SearchPanel
+        if sp then
+            for _, e in ipairs({ { sp.BackButton, "BOTTOMLEFT", 6 }, { sp.SignUpButton, "BOTTOMRIGHT", -6 } }) do
+                local b = e[1]
+                if b then
+                    WS.SaveNative(b)
+                    b:ClearAllPoints()
+                    b:SetPoint(e[2], sp, e[2], e[3], 6)
+                end
+            end
+        end
+    end)
+    BFW.laying = false
+    if not ok then print("|cff33ff99BF:|r window layout:", err) end
+end
+
+function BFW.WinRelayout()
+    if not BFW.active or BFW.pending then return end
+    BFW.pending = true
+    C_Timer.After(0, function()
+        BFW.pending = false
+        BFW.Layout()
+    end)
+end
+
+-- the game's own places for the page and its pieces
+function BFW.Restore()
+    for _, b in ipairs(BFW.sized or {}) do
+        if b.BFNativeW then b:SetWidth(b.BFNativeW) end
+    end
+    for _, f in ipairs(WS.saved) do
+        local pts = f.BFNative
+        if pts and #pts > 0 then
+            f:ClearAllPoints()
+            for _, p in ipairs(pts) do f:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+        end
+    end
+end
+
+-- your own group is shown next to the applicants once you are not alone any more
+function BFW.SyncGroupDock()
+    local PG = _G.BetterFiltersPG
+    local av = LFGListFrame and LFGListFrame.ApplicationViewer
+    if not (PG and PG.OpenDock and BFW.active and av and av:IsShown()) then return end
+    local kind = ListingKind()
+    if kind and (GetNumGroupMembers() or 0) >= 2 then
+        PG.OpenDock({ kind = "group", raid = (kind == "raid") })
+    elseif PG.dock and PG.dock.kind == "group" then
+        PG.CloseDock(true)
+    end
+end
+
+function BFW.ToggleListing(id)
+    local PG = _G.BetterFiltersPG
+    if not (PG and PG.OpenListing) then return end
+    if BFW.listingID == id then PG.CloseListing() else PG.OpenListing(id) end
+end
+
+-- the expand buttons on the rows follow the window being up or not
+function BFW.RefreshButtons()
+    pcall(function()
+        local sp = LFGListFrame and LFGListFrame.SearchPanel
+        local sb = sp and sp.ScrollBox
+        if sb and sb.ForEachFrame then
+            sb:ForEachFrame(function(f) pcall(_G.BetterFiltersUpdateExpand, f) end)
+        end
+    end)
+end
+
+function BFW.Enter(kind)
+    if BFW.disabled then return end
+    local win = BFW.Get()
+    local lf = LFGListFrame
+    win.title:SetText(kind == "raid" and "Better Filters - Raids" or "Better Filters - Dungeons")
+    if BFW.active then
+        BFW.Layout()
+        return
+    end
+    BFW.entering = true
+    if not win.placed and PVEFrame and PVEFrame:GetLeft() and PVEFrame:GetTop() then
+        win:ClearAllPoints()
+        win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", PVEFrame:GetLeft(), PVEFrame:GetTop())
+        win.placed = true
+    end
+    WS.SaveNative(lf)
+    BFW.active = true
+    BFW.resume = nil
+    win:Show()
+    BFW.Anchor()
+    lf:SetParent(win)
+    BFW.Skin()
+    BFW.Style(true)
+    BFW.DockPanels(true)
+    BFW.Layout()
+    if not lf:IsShown() then lf:Show() end
+    if PVEFrame and PVEFrame:IsShown() then
+        if not pcall(HideUIPanel, PVEFrame) or PVEFrame:IsShown() then pcall(PVEFrame.Hide, PVEFrame) end
+    end
+    pcall(PlaceRaiderIO)
+    BFW.entering = false
+    BFW.RefreshButtons()
+end
+
+-- mode: true = bring the game's window back; "keep" = it is already up; false = just close ours
+function BFW.Leave(mode)
+    if not BFW.active then return end
+    local PG = _G.BetterFiltersPG
+    if PG and PG.CloseListing then pcall(PG.CloseListing, true) end
+    BFW.leaving = true
+    BFW.active = false
+    BFW.resume = (mode == false) or nil          -- closed (not Back): the next open comes back to it
+    BFW.holdUntil = GetTime() + 0.3
+    local lf = LFGListFrame
+    if mode == true and PVEFrame and not PVEFrame:IsShown() then
+        if not pcall(PVEFrame_ShowFrame, "GroupFinderFrame") then pcall(ShowUIPanel, PVEFrame) end
+    end
+    lf:SetParent(_G.LFGListPVEStub or PVEFrame or UIParent)
+    BFW.Restore()
+    BFW.Style(false)
+    BFW.DockPanels(false)
+    if BFW.frame then BFW.frame:Hide() end
+    if mode == true and PVEFrame and PVEFrame:IsShown() and not lf:IsVisible() then
+        local b = _G.GroupFinderFrameGroupButton3
+        if b then pcall(b.Click, b) end
+    end
+    BFW.leaving = false
+    BFW.RefreshButtons()
+    pcall(PlaceRaiderIO)
+end
+
+function BFW.WinKind(frame, page)
+    local c
+    if page == frame.SearchPanel then
+        c = page.categoryID
+    elseif page == frame.EntryCreation then
+        return nil          -- setting up a listing stays in the game's window until it is listed
+    elseif page == frame.ApplicationViewer then
+        local k = ListingKind()
+        return k
+    end
+    if not usable(c) then return nil end
+    if c == DUNGEON_CATEGORY_ID then return "dungeon" end
+    if c == RAID_CATEGORY_ID then return "raid" end
+    return nil
+end
+
+function InstallSkin()
+    if db.reskin == false then BFW.disabled = true return end
+    local lf = LFGListFrame
+    if not lf then return end
+    BFW.installed = true
+
+    -- someone joins or leaves: the group panel appears or goes
+    local ev = CreateFrame("Frame")
+    ev:RegisterEvent("GROUP_ROSTER_UPDATE")
+    ev:SetScript("OnEvent", function()
+        if BFW.active and not BFW.syncing then
+            BFW.syncing = true
+            C_Timer.After(0.2, function()
+                BFW.syncing = false
+                pcall(BFW.SyncGroupDock)
+            end)
+        end
+    end)
+
+    -- every page switch of the Premade Groups frame: dungeons and raids go to our window
+    local function Route(frame, page, why)
+        if BFW.disabled or BFW.leaving or BFW.entering or frame ~= LFGListFrame then return end
+        local PG = _G.BetterFiltersPG
+        local d = PG and PG.dock
+        if d and ((d.kind == "listing" and page ~= frame.SearchPanel) or (d.kind == "group" and page ~= frame.ApplicationViewer)) then
+            pcall(PG.CloseDock, true)
+        end
+        local ok, kind = pcall(BFW.WinKind, frame, page)
+        if not ok then kind = nil end
+        if db.debug then print("|cff33ff99BF win:|r", why, tostring(page and page.GetName and page:GetName()), "kind", tostring(kind), "active", tostring(BFW.active)) end
+        local ok2, err = pcall(function()
+            if kind then
+                if BFW.active then
+                    BFW.Enter(kind)
+                elseif LFGListFrame:IsVisible() and GetTime() >= BFW.holdUntil then
+                    BFW.Enter(kind)
+                end
+                -- the applicants page: your own group is shown next to it
+                if BFW.active and page == frame.ApplicationViewer then BFW.SyncGroupDock() end
+            elseif BFW.active then
+                BFW.Leave(true)
+            end
+        end)
+        if not ok2 then print("|cff33ff99BF:|r window:", err) end
+    end
+    hooksecurefunc("LFGListFrame_SetActivePanel", function(frame, page) Route(frame, page, "panel") end)
+    -- the category is also set when Find a Group is pressed: route from there too
+    if LFGListSearchPanel_SetCategory then
+        hooksecurefunc("LFGListSearchPanel_SetCategory", function(sp)
+            if LFGListFrame and sp == LFGListFrame.SearchPanel and sp:IsVisible() then Route(LFGListFrame, sp, "category") end
+        end)
+    end
+    BFW.Route = Route
+
+    -- after a /reload with a listing up, the game does not switch pages when the window opens:
+    -- whenever the Premade Groups page shows on your applicants, our window takes over
+    lf:HookScript("OnShow", function()
+        C_Timer.After(0, function()
+            if BFW.disabled or BFW.active or BFW.leaving or BFW.entering or GetTime() < BFW.holdUntil then return end
+            local av = LFGListFrame and LFGListFrame.ApplicationViewer
+            if LFGListFrame:IsVisible() and av and av:IsShown() then Route(LFGListFrame, av, "show") end
+        end)
+    end)
+
+    -- the key shortcut while ours is up: it toggles, so ours just closes (the game's window
+    -- opens for an instant first, and is put away again)
+    if PVEFrame then
+        PVEFrame:HookScript("OnShow", function()
+            if BFW.active then
+                BFW.Leave(false)
+                BFW.holdUntil = GetTime() + 0.08          -- (so a quick second press is not swallowed)
+                if not pcall(HideUIPanel, PVEFrame) or PVEFrame:IsShown() then pcall(PVEFrame.Hide, PVEFrame) end
+                return
+            end
+            -- with a listing up, the window opens into ours, whichever tab it would have opened on.
+            -- The game is still setting its window up as it opens (it moves the Premade Groups page
+            -- about), so it is made invisible now and ours takes over a moment later
+            if BFW.disabled or BFW.leaving or BFW.entering or GetTime() < BFW.holdUntil then return end
+            local l = LFGListFrame
+            local av = l and l.ApplicationViewer
+            local sp = l and l.SearchPanel
+            local page
+            if av and av:IsShown() and ListingKind() then
+                page = av
+            elseif BFW.resume and sp and sp:IsShown() and BFW.WinKind(l, sp) then
+                page = sp           -- the list of groups you had open when you closed ours
+            end
+            if page then
+                PVEFrame:SetAlpha(0)
+                C_Timer.After(0, function()
+                    local ok, err = pcall(function()
+                        if BFW.active or not PVEFrame:IsShown() then return end
+                        if not l:IsVisible() then
+                            local b = _G.GroupFinderFrameGroupButton3
+                            if b then pcall(b.Click, b) end
+                        end
+                        if l:IsVisible() and page:IsShown() then BFW.Route(l, page, "open") end
+                    end)
+                    PVEFrame:SetAlpha(1)
+                    if not ok then print("|cff33ff99BF:|r window:", err) end
+                end)
+            end
+        end)
+        -- the game sometimes moves the Premade Groups page back into its own window: put it back
+        hooksecurefunc(lf, "SetParent", function(_, parent)
+            if BFW.active and not BFW.entering and not BFW.leaving and BFW.frame and parent ~= BFW.frame then
+                C_Timer.After(0, function()
+                    if BFW.active and lf:GetParent() ~= BFW.frame then
+                        BFW.entering = true
+                        lf:SetParent(BFW.frame)
+                        BFW.entering = false
+                        BFW.Layout()
+                    end
+                end)
+            end
+        end)
+    end
+
+    -- our panels size the window, and the page keeps the places we gave it
+    for _, p in ipairs(BFW.Panels()) do
+        p:HookScript("OnShow", BFW.WinRelayout)
+        p:HookScript("OnHide", BFW.WinRelayout)
+        hooksecurefunc(p, "SetHeight", BFW.WinRelayout)
+    end
+    local pieces = { lf, lf.SearchPanel, lf.ApplicationViewer, lf.EntryCreation, lf.CategorySelection }
+    if lf.ApplicationViewer then
+        pieces[#pieces + 1] = lf.ApplicationViewer.BrowseGroupsButton
+        pieces[#pieces + 1] = lf.ApplicationViewer.RemoveEntryButton
+        pieces[#pieces + 1] = lf.ApplicationViewer.EditButton
+    end
+    if lf.SearchPanel then
+        pieces[#pieces + 1] = lf.SearchPanel.BackButton
+        pieces[#pieces + 1] = lf.SearchPanel.SignUpButton
+    end
+    for _, page in pairs(pieces) do
+        for _, fn in ipairs({ "SetPoint", "SetAllPoints", "ClearAllPoints" }) do
+            hooksecurefunc(page, fn, function() if not BFW.laying then BFW.WinRelayout() end end)
+        end
     end
 end
 end   -- Skin
