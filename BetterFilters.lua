@@ -766,20 +766,96 @@ local function InstallHooks()
     end)
 
     -- Instant sign up -------------------------------------------------------
-    -- 1) After Blizzard selects the clicked listing, press its Sign Up button
-    --    for us. That opens Blizzard's application dialog...
-    -- 2) ...and while we are the ones who opened it, confirm it right away.
+    -- After Blizzard selects the clicked listing, press its Sign Up button for you
+    -- (this opens Blizzard's sign-up window), and while we are the ones who opened
+    -- it, confirm it right away. Instant sign up sends no note.
     local autoConfirm = false
+    local dlgHome            -- where the dialog normally sits, to put it back afterwards
+
+    -- fallback if the game refuses the automatic click: put the dialog's Sign Up
+    -- button under the mouse so one more click finishes it
+    local function PutSignUpUnderMouse(dialog)
+        local button = dialog and dialog.SignUpButton
+        if not (button and button:IsShown()) then return end
+        local scale = UIParent:GetEffectiveScale()
+        local mx, my = GetCursorPosition()
+        mx, my = mx / scale, my / scale
+        local bx, by = button:GetCenter()
+        local dx, dy = dialog:GetCenter()
+        if not (bx and dx) then return end
+        if not dlgHome then
+            local point, rel, relPoint, x, y = dialog:GetPoint(1)
+            dlgHome = { point, rel, relPoint, x, y }
+            dialog:HookScript("OnHide", function(self)
+                if dlgHome and dlgHome[1] then
+                    self:ClearAllPoints()
+                    self:SetPoint(dlgHome[1], dlgHome[2], dlgHome[3], dlgHome[4], dlgHome[5])
+                end
+            end)
+        end
+        dialog:ClearAllPoints()
+        dialog:SetPoint("CENTER", UIParent, "BOTTOMLEFT", mx - (bx - dx), my - (by - dy))
+        dialog:SetClampedToScreen(true)
+    end
 
     hooksecurefunc("LFGListApplicationDialog_Show", function(dialog)
         if ApplyPreferredRole then pcall(ApplyPreferredRole, dialog) end
         if not autoConfirm then return end
         local button = dialog and dialog.SignUpButton
         if button and button:IsEnabled() then
-            button:Click()
+            local fn = securecallfunction or securecall
+            pcall(fn, button.Click, button)
         end
-        -- if the button isn't enabled (for example no role is available),
-        -- the dialog just stays open for the user to finish.
+        C_Timer.After(0.05, function()
+            if dialog and dialog:IsShown() then pcall(PutSignUpUnderMouse, dialog) end
+        end)
+    end)
+
+    -- Select the listing as soon as the mouse is over it, so the click itself
+    -- only has to open the sign-up.
+    local hoverDone = {}
+    local function HoverSelect(entry)
+        if not (db and db.instantSignUp) then return end
+        if IsModifierKeyDown() then return end
+        local dlg = _G.LFGListApplicationDialog
+        if dlg and dlg:IsShown() then return end
+        local panel = LFGListFrame and LFGListFrame.SearchPanel
+        local id = entry and entry.resultID
+        if not (panel and usable(id)) then return end
+        if panel.selectedResult == id then return end
+        -- only once per listing per hover (selecting redraws the list, which can
+        -- fire OnEnter again and loop)
+        local now = GetTime()
+        if hoverDone[id] and hoverDone[id] > now then return end
+        hoverDone[id] = now + 0.3      -- brief guard against a redraw loop
+        -- never touch listings we already applied to, or that are gone
+        if C_LFGList and C_LFGList.GetApplicationInfo then
+            local ok, status = pcall(C_LFGList.GetApplicationInfo, id)
+            if ok and usable(status) and type(status) == "string"
+               and (status == "applied" or status == "invited" or status == "inviteaccepted"
+                    or status == "invitedeclined") then
+                return
+            end
+        end
+        if C_LFGList and C_LFGList.GetSearchResultInfo then
+            local ok, info = pcall(C_LFGList.GetSearchResultInfo, id)
+            if not ok or type(info) ~= "table" then return end
+            if usable(info.isDelisted) and info.isDelisted then return end
+        end
+        if LFGListSearchPanel_SelectResult then
+            LFGListSearchPanel_SelectResult(panel, id)
+            -- the game refused (for example we already applied): leave it alone for a while
+            if panel.selectedResult ~= id then
+                hoverDone[id] = now + 30
+            else
+                hoverDone[id] = nil
+            end
+        end
+    end
+    hooksecurefunc("LFGListSearchEntry_Update", function(entry)
+        if entry.bfHoverHooked or not entry.HookScript then return end
+        entry.bfHoverHooked = true
+        entry:HookScript("OnEnter", function(self) pcall(HoverSelect, self) end)
     end)
 
     hooksecurefunc("LFGListSearchEntry_OnClick", function(entry, mouseButton)
@@ -944,7 +1020,7 @@ local function UpdateNoteSlots()
     for _, slot in ipairs(noteSlots) do
         slot:SetShown(db and db.instantSignUp and true or false)
     end
-    local collapsed = not (db and db.instantSignUp)
+    local collapsed = true     -- the note box no longer lives in our panels
     for _, apply in ipairs(noteCollapsers) do pcall(apply, collapsed) end
     for _, check in ipairs(instantChecks) do
         if check.Refresh then check:Refresh() end
@@ -1965,11 +2041,19 @@ function InstallSpecHooks()
         end)
     end
     -- remember the role each application was sent with (the game may not tell us later)
-    if C_LFGList and C_LFGList.ApplyToGroup then
-        hooksecurefunc(C_LFGList, "ApplyToGroup", function(resultID, tank, healer, dps)
+    -- (we no longer hook C_LFGList.ApplyToGroup itself: replacing a protected
+    --  function taints it. The dialog's own Sign Up button is hooked instead.)
+    local dlg = _G.LFGListApplicationDialog
+    local btn = dlg and dlg.SignUpButton
+    if btn and btn.HookScript then
+        btn:HookScript("OnClick", function()
             pcall(function()
-                if not usable(resultID) then return end
-                appliedRole[resultID] = (tank and "TANK") or (healer and "HEALER") or (dps and "DAMAGER") or nil
+                local id = dlg.resultID
+                if not usable(id) then return end
+                local function on(b) return b and b.CheckButton and b.CheckButton:GetChecked() end
+                appliedRole[id] = (on(dlg.TankButton) and "TANK")
+                    or (on(dlg.HealerButton) and "HEALER")
+                    or (on(dlg.DamagerButton) and "DAMAGER") or nil
             end)
         end)
     end
@@ -3157,8 +3241,8 @@ local function BuildPanel()
     instantCheck:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Instant sign up")
-        GameTooltip:AddLine("Clicking a listing signs you up straight away, without pressing Sign Up.", 1, 1, 1, true)
-        GameTooltip:AddLine("Hold Shift, Ctrl or Alt while clicking to only select it.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine("Clicking a listing signs you up straight away, without pressing Sign Up. No note is sent.", 1, 1, 1, true)
+        GameTooltip:AddLine("Hold Shift, Ctrl or Alt while clicking to only select it. Turn this off to write a note.", 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
     instantCheck:SetScript("OnLeave", GameTooltip_Hide)
@@ -3167,7 +3251,6 @@ local function BuildPanel()
     y = y - ROW_STEP
 
     local noteY = y
-    MakeSignUpNoteBox(panel, LEFT, y, WIDTH)
     y = y - ROW_H - SECTION
     -- Sign up as: Tank / Healer / DPS (only for classes that can play more than one)
     y = y + SECTION - 4
@@ -3296,7 +3379,7 @@ local function BuildPanel()
                 dungeonGridLeft + ((i - 1) % 4) * (44 + DUNGEON_GAP),
                 dungeonGridTop - math.floor((i - 1) / 4) * (44 + DUNGEON_GAP))
         end
-    end)(not db.instantSignUp)
+    end)(true)
 
     -- Only show the panel while the Premade Groups search list is open AND it is
     -- searching the Dungeons category (not raids, arenas and so on) ---------
@@ -3382,8 +3465,8 @@ local function BuildRaidPanel()
     instantCheck:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("Instant sign up")
-        GameTooltip:AddLine("Clicking a listing signs you up straight away, without pressing Sign Up.", 1, 1, 1, true)
-        GameTooltip:AddLine("Hold Shift, Ctrl or Alt while clicking to only select it.", 0.7, 0.7, 0.7, true)
+        GameTooltip:AddLine("Clicking a listing signs you up straight away, without pressing Sign Up. No note is sent.", 1, 1, 1, true)
+        GameTooltip:AddLine("Hold Shift, Ctrl or Alt while clicking to only select it. Turn this off to write a note.", 0.7, 0.7, 0.7, true)
         GameTooltip:Show()
     end)
     instantCheck:SetScript("OnLeave", GameTooltip_Hide)
@@ -3392,7 +3475,6 @@ local function BuildRaidPanel()
     y = y - ROW_STEP
 
     local noteY = y
-    MakeSignUpNoteBox(p, LEFT, y, WIDTH)
     y = y - ROW_H - SECTION
     y = y + SECTION - 4
     if MakeRoleButtons(p, LEFT, y, WIDTH) then
@@ -3612,7 +3694,7 @@ local function BuildRaidPanel()
     BuildNoteCollapser(p, noteY, ROW_STEP, function(collapsed)
         noteShift = collapsed and ROW_STEP or 0
         if p:IsShown() then LayoutRaid() end
-    end)(not db.instantSignUp)
+    end)(true)
 
     -- Only show this panel while the Premade Groups list is searching Raids ------------------
     local searchPanel = LFGListFrame.SearchPanel
@@ -5186,6 +5268,97 @@ local function OverviewLine(i)
     return l
 end
 
+-- "Building Data": how much of what this view needs is already known.
+-- Listings: the realms of the members (the Progress, M+ and Parses tabs look players up by realm).
+-- Your own group: item levels / specs (Role tab) and achievements (Progress tab), read one player at a time.
+function PG.BuildProgress(members, mode)
+    local done, total = 0, 0
+    for _, m in ipairs(members) do
+        if not m.left and not m.preview then
+            if PG.listing then
+                if (mode == "prog" or mode == "parse" or mode == "mplus") and m.fullName and m.class then
+                    total = total + 1
+                    local key = m.fullName .. "|" .. m.class
+                    if m.realm or PG.resolved[key] ~= nil then done = done + 1 end
+                end
+            elseif m.unit and not UnitIsUnit(m.unit, "player") then
+                local guid = UnitGUID(m.unit)
+                if usable(guid) and guid and UnitIsConnected(m.unit) and CanInspect(m.unit) then
+                    if mode == "ilvl" then
+                        total = total + 1
+                        if m.ilvl and m.spec then done = done + 1 end
+                    elseif mode == "prog" and PG.cur and (PG.cur.aotc or PG.cur.ce) then
+                        total = total + 1
+                        if PG.ach[guid] ~= nil then done = done + 1 end
+                    end
+                end
+            end
+        end
+    end
+    return done, total
+end
+
+-- grey the list out and show a progress bar until the data is ready
+function PG.ShowBuilding(done, total)
+    local o = overview
+    if not o then return end
+    local now = GetTime()
+    local showing = false
+    if total > 0 and done < total then
+        -- give up waiting if nothing has moved for a while (a player out of range, say)
+        local b = PG.build
+        if not b or b.done ~= done or b.total ~= total then
+            PG.build = { done = done, total = total, t = now }
+            b = PG.build
+        end
+        showing = (now - b.t) < 12
+    else
+        PG.build = nil
+    end
+    local f = o.building
+    if not f then
+        f = CreateFrame("Frame", nil, o)
+        f:SetSize(170, 40)
+        f:EnableMouse(false)
+        f.text = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        f.text:SetPoint("TOP", f, "TOP", 0, 0)
+        f.text:SetText("Building Data")
+        f.track = f:CreateTexture(nil, "ARTWORK")
+        f.track:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -20)
+        f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", 0, -20)
+        f.track:SetHeight(8)
+        f.track:SetColorTexture(unpack(THEME.field))
+        f.edge = f:CreateTexture(nil, "BACKGROUND")
+        f.edge:SetPoint("TOPLEFT", f.track, "TOPLEFT", -1, 1)
+        f.edge:SetPoint("BOTTOMRIGHT", f.track, "BOTTOMRIGHT", 1, -1)
+        f.edge:SetColorTexture(unpack(THEME.border))
+        f.fill = f:CreateTexture(nil, "OVERLAY")
+        f.fill:SetPoint("TOPLEFT", f.track, "TOPLEFT", 0, 0)
+        f.fill:SetHeight(8)
+        f.fill:SetColorTexture(THEME.gold[1], THEME.gold[2], THEME.gold[3], 1)
+        o.building = f
+    end
+    if showing then
+        f:SetParent(o)
+        f:SetFrameLevel(o:GetFrameLevel() + 30)
+        f:ClearAllPoints()
+        f:SetPoint("TOP", o.scroll, "TOP", 0, -30)
+        f.fill:SetWidth(math.max(1, 170 * done / total))
+        f:Show()
+        o.scroll:SetAlpha(0.3)
+        if not PG.buildTick then
+            PG.buildTick = true
+            C_Timer.After(1, function()
+                PG.buildTick = false
+                if PG.refresh then pcall(PG.refresh) end
+            end)
+        end
+    else
+        f:Hide()
+        o.scroll:SetAlpha(1)
+    end
+end
+
 local function RefreshOverview()
     if not (overview and overview:IsShown()) then return end
     local mode = db.overviewMode
@@ -5468,6 +5641,7 @@ local function RefreshOverview()
     local viewH = maxH
     if PG.dock and (overview.scroll:GetHeight() or 0) > 0 then viewH = overview.scroll:GetHeight() end
     overview.scroll:SetVerticalScroll(math.min(overview.scroll:GetVerticalScroll(), math.max(0, y - viewH)))
+    pcall(function() PG.ShowBuilding(PG.BuildProgress(members, mode)) end)
     PG.UpdateBar()
     C_Timer.After(0, PG.UpdateBar)
 end
@@ -5682,6 +5856,13 @@ local function CreateOverview()
         end
         for i = #PG.raids + 1, #menu.items do menu.items[i]:Hide() end
         menu:SetHeight(math.max(22, #PG.raids * 22))
+        -- always on top of the player lines (re-parenting can reset the strata and levels)
+        menu:SetFrameStrata("FULLSCREEN_DIALOG")
+        menu:SetFrameLevel(math.max(overview.scroll:GetFrameLevel(), overview.child:GetFrameLevel()) + 200)
+        for _, item in ipairs(menu.items) do
+            item:SetFrameStrata("FULLSCREEN_DIALOG")
+            item:SetFrameLevel(menu:GetFrameLevel() + 2)
+        end
         menu:Show()
     end)
 

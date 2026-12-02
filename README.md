@@ -1,13 +1,14 @@
 # Better Filters
 
-A World of Warcraft (Retail) addon that gives the **Premade Groups** dungeon and raid pages their own movable window, with clean, flat filter panels built into it. There are panels for finding **Dungeon** and **Raid** groups, separate panels for filtering the **applicants to your own listing**, and a **Group Overview** that regroups your party, your raid, or the members of any listing by item level, class, tier set, raid buff, raid progress, Mythic+ keys or parses. It also adds instant sign-up, a sign-up note box and role buttons, sorting, per-player notes you can share, spec icons, a keystone button, and a minimap button.
+A World of Warcraft (Retail) addon that gives the **Premade Groups** dungeon and raid pages their own movable window, with clean, flat filter panels built into it. There are panels for finding **Dungeon** and **Raid** groups, separate panels for filtering the **applicants to your own listing**, and a **Group Overview** that regroups your party, your raid, or the members of any listing by item level, class, tier set, raid buff, raid progress, Mythic+ keys or parses. It also adds instant sign-up and role buttons, sorting, per-player notes you can share, spec icons, a keystone button, and a minimap button.
 
-> Interface version: `120100` · Addon version: `2.0.0` · Saved variables: `BetterFiltersDB`
+> Interface version: `120107` (patch 12.1.7) · Addon version: `2.1.0` · Saved variables: `BetterFiltersDB`
 
 ---
 
 ## Table of contents
 
+- [What is new in 2.1.0](#what-is-new-in-210)
 - [Features at a glance](#features-at-a-glance)
 - [Installation](#installation)
 - [The window](#the-window)
@@ -29,15 +30,27 @@ A World of Warcraft (Retail) addon that gives the **Premade Groups** dungeon and
 
 ---
 
+## What is new in 2.1.0
+
+Version 2.1.0 is built for **patch 12.1.7**.
+
+- **Instant sign up works again.** 12.1.7 stopped addons from confirming a sign-up the old way, which broke instant sign up. It is rebuilt: moving the mouse over a listing now **selects it**, so one click signs you up. If the game ever refuses the automatic press, the sign-up window opens with its Sign Up button under your mouse instead, so one more click finishes it.
+- **No sign-up note.** The game now clears the optional note and no longer lets addons write it or copy it for you, so instant sign up sends none, and the note box in the filter panels is gone. To send a note, turn Instant sign up off and use Blizzard's own sign-up window.
+- **"Building Data" progress bar.** While the Group Overview is still collecting what a view needs, the list is dimmed and a bar shows how far along it is, instead of lines filling in one by one.
+- **Raid picker fix.** The raid list on the Progress view opens above the player lines, so every raid can be picked.
+- Everything from the earlier 1.x window work is still there: the Better Filters window, member panels for any listing, realm guessing, links, the applicant preview and the group overview next to your applicants.
+
+---
+
 ## Features at a glance
 
 **Everywhere in Premade Groups**
 - Dungeons and Raids open in their own **movable Better Filters window** with a flat, dark look and our filter panel as its right-hand column. The game's Group Finder window is left exactly as it is.
 - **Filter enabled** master switch, and a panel that only shows in the matching Group Finder category.
-- **Instant sign up**: click a listing and you sign up straight away (hold Shift, Ctrl or Alt to only select it). On by default, can be switched off.
+- **Instant sign up**: hover a listing to select it and click to sign up straight away, with no note (hold Shift, Ctrl or Alt to only select it). On by default, can be switched off.
 - **Playstyle** filter (Learning, Relaxed, Competitive, Carry Offered) with three states per button.
 - **Sort** dropdown for dungeon and raid listings.
-- **Sign-up note box** and **sign-up role buttons** right in the panel.
+- **Sign-up role buttons** in the sign-up dialog.
 - **Notes**: right-click a group or player to add a good or bad note, with chat alerts when noted players join your group, and a button to **share your notes** with your group.
 - **Applicant filters** for your own listing, with a separate panel for dungeons and for raids.
 - **Group Overview** for your group, for your own group next to your applicants, and for the members of **any listing** (a small button on every row).
@@ -124,7 +137,7 @@ Filters apply on top of whatever search Blizzard's own box has returned. Changin
 - **Notes**: opens the notes list (the button turns green while that list is open). See [Notes](#notes).
 - **Sort**: orders the listings, see [Sorting](#sorting).
 - **Instant sign up**: see [Signing up](#signing-up).
-- **Sign-up note box and role buttons**: see [Signing up](#signing-up).
+- **Sign-up role buttons**: see [Signing up](#signing-up).
 
 ### Playstyle
 Buttons for each playstyle the game uses. Excluded playstyles read "No ...".
@@ -208,10 +221,12 @@ The choice is saved separately for dungeons and for raids.
 ## Signing up
 
 ### Instant sign up
-With **Instant sign up** on, clicking a listing signs you up straight away, using the note and role you set in the panel. Hold Shift, Ctrl or Alt to only select the listing instead.
+With **Instant sign up** on, moving the mouse over a listing selects it, and clicking it signs you up straight away, using the role you set. No note is sent. Hold Shift, Ctrl or Alt while clicking to only select the listing instead.
 
-### Note box
-Under Instant sign up, a box holds the note sent to the group leader. What you type is sent as your note when you sign up. With Instant sign up off, the box goes away and Blizzard's own sign-up dialog is used.
+Listings you have already applied to are left alone when you hover them. Since 12.1.7 the game can refuse an addon's automatic confirm; if that happens, the sign-up window opens with its **Sign Up** button under your mouse, and one more click signs you up.
+
+### Sign-up note
+The game now clears the optional note each time the sign-up window opens, and does not let addons write into it or copy to your clipboard for you. Instant sign up therefore sends no note. To send one, turn **Instant sign up** off and use Blizzard's own sign-up window.
 
 ### Role buttons
 In Blizzard's sign-up dialog, under the optional note, there are role buttons for the roles your class can play: three for a class with all three roles, two for a class with two, and none for a class with only one. Pick the role you are signing up as. Your choice is remembered for each class.
@@ -298,6 +313,8 @@ Views are picked with the buttons at the top; the ones that apply to your situat
 
 Every player line shows their role icon, name in class colour, spec and item level. **Click a name to inspect that player** on the Ilvl, Class, Tier Set and Raid Buff views. Item levels and specs of players you have not inspected are read in the background, one at a time, when they are in range.
 
+**Building Data**: while a view is still collecting what it needs (item levels and specs on the Role tab, achievements on Progress, realms for a listing's members), the list is dimmed and a small bar with "Building Data" above it shows how far along it is. It disappears when the data is ready, or after 12 seconds without any change (for a player out of range, say).
+
 ### Progress view
 Pick a raid from the dropdown at the top; your choice is remembered. Players are grouped from best to worst:
 
@@ -348,7 +365,7 @@ The game does not tell us the realm of a listing member (except the leader's). S
 2. If that finds nothing, in **Europe** the addon **guesses**: it tries a built-in list of European realms, checks the class against Archon Tooltip's data where Archon knows the player, and only accepts the result when **exactly one realm fits** (otherwise it shows nothing rather than guess wrong).
 3. A guessed player's line gets a faint **orange tint** and a **"Guessing Realm"** tooltip, and links to them are search links.
 
-A few names are resolved at a time, so lines fill in over a second or two instead of freezing the game. The guess is only done in Europe, and the realm list may miss some realms.
+A few names are resolved at a time, so the game does not freeze; the **Building Data** bar shows how far along it is. The guess is only done in Europe, and the realm list may miss some realms.
 
 ---
 
@@ -399,6 +416,7 @@ These come from restrictions Blizzard places on addons, not choices in this addo
 - **No group-leader item level.** The game does not expose item levels in the search results, which is also why the listing-members view has no item levels.
 - **No one-click listing.** An addon cannot type a listing title or press List Group, so the keystone button only opens the listing page.
 - **Hidden applicants are not declined.** Declining and inviting need a real click from you.
+- **Instant sign up cannot send a note.** The game clears the note and blocks addons from writing it or confirming the sign-up for them, so one click signs you up without one.
 - **The Blizzard search box cannot be filled by an addon.** Writing to it is blocked as a protected action, and so is the clipboard: links open in a box for you to copy.
 - **Realms of listing members are not given.** Connected realms work well; for other realms the addon can only guess in Europe, and shows nothing when it is not sure.
 - **Some data can be hidden by the game** in certain situations (for example in a Mythic+ run or an encounter). Where that happens the addon leaves Blizzard's own display alone rather than guessing.
